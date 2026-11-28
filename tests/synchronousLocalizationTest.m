@@ -22,11 +22,22 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) synchronousLocalizatio
             N=diag(d.theta.^[-1,-1,-2,-2]);
             Q=N*H*(T/d.theta);K=T\d.linearOutputGain;
             y=[.8;0;0;0];ym=[8;0;0;0];yl=y(1:3);
-            S=diag(d.lidarMatched.poseStrengthFloor);feedbackGram=2*S*((I+S)\I);
+            feedbackGram=I;
             D=P*(K*C-T\A)*T+d.theta*(Q.'*Q+Cp.'*feedbackGram*Cp);
             b=P*K*(y-C*x)+Q.'*N*(ym-value)+Cp.'*feedbackGram*(yl-Cp*x);
             expected=x+T*((P+h*D)\(h*b));
             testCase.verifyEqual(r.internalState(2,:).',expected,AbsTol=1e-9);
+        end
+        function queryUsesTheCurrentOnboardCorrection(testCase)
+            f=fixture(.1);
+            f.cfg.initialState=[.3;6;0;-.2;.8;0;.12;.1];
+            onboard=f;onboard.data=rmfield(onboard.data,'lidar');
+            base=run(onboard);
+            anchor=base.internalState(2,[1,4,7]).';
+            testCase.verifyGreaterThan(norm(anchor-base.diagnostics.intrinsicPrediction(2,[1,4,7]).'),1e-4);
+            f.data.lidar.evaluateResidual=@(k,pose) anchoredResidual(testCase,k,pose,anchor);
+            fused=run(f);
+            testCase.verifyTrue(fused.diagnostics.lidarValid(2));
         end
         function asynchronousSourceIsRejected(testCase)
             f=fixture();f.data.gnss.time(2)=.11;
@@ -165,6 +176,11 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) synchronousLocalizatio
     end
 end
 
+
+function m=anchoredResidual(testCase,k,pose,anchor)
+    if k==2,testCase.verifyEqual(pose,anchor,AbsTol=1e-12);end
+    m=lineResidual(k,pose);
+end
 
 function m=lineResidual(~,pose)
     points=[-2,0;0,0;2,0];

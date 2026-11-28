@@ -31,10 +31,9 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % Optional LateralInputs.velocityValid gates the velocity-dependent innovations.
 % Low-speed wheel/gyro packets enter through the same motion innovations.
 % LiDAR remains available without velocity aiding, including at standstill.
-% Native and broadened fields contribute equally after separate Gram weighting.
-% diagnostics.poseGram and poseGramDenominator retain the native field Gram.
-% diagnostics.lidarMatched{k}.feedbackGram and weightedAscent give the
-% combined effective Gram and pose innovation used in the joint step.
+% The map score averages both directions of same-class Cauchy feature matching.
+% diagnostics.lidarMatched{k}.poseAscent is the positive score gradient.
+% diagnostics.poseGram is the PSD center precision used in the sampled step.
 % diagnostics.lidarIncrement is the physical state increment attributable to
 % LiDAR at the joint solution, with one row per epoch.
     arguments
@@ -49,7 +48,7 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
         lidar=overlapSource(data.lidarOverlap,data.highRate.time(:));
         lidar.name="overlapGradient";
         map=lidar.map;sources=lidar.sources;settings=lidar.config;
-        lidar.evaluate=@(k,pose)localizationSupport.evaluateOverlapGradient(map,sources{k},pose,settings,cfg.iss.minimumPositionStrength);
+        lidar.evaluate=@(k,pose)localizationSupport.evaluateOverlapGradient(map,sources{k},pose,settings);
     end
     estimate=observerInternal.integrate(data,cfg,options.LateralInputs,lidar);
 end

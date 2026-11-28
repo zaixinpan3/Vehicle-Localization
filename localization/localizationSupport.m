@@ -51,15 +51,16 @@ classdef localizationSupport
 
         function support=lidarPoseSupport(gram,cfg)
         % lidarPoseSupport Local normalized pose support of admitted LiDAR alone.
-        % Inspect the numerical rank of the field or residual Gram matrix.
+        % Inspect the sampled center precision or a supplied residual Gram.
         % A positive yaw diagonal can constrain only a position/yaw combination.
         % Project a PSD factor's yaw column off its translation column space to
         % measure heading after free translation, without Schur subtraction.
         % Normalize nonzero translation columns before SVD: even a tiny column
         % may absorb yaw when translation is free. These are local geometric
         % diagnostics; neither source freshness nor correct alignment is tested.
-        % Strengths above 1e-10 count as numerical support. sectorQualified also
-        % requires the supplied Gram to meet the pose floor in cfg.iss.
+        % Strengths above 1e-10 count as numerical support. precisionMeetsFloor also
+        % tests the supplied matrix against the design floor, independently of
+        % the score-Hessian sector required by the ISS proof.
             arguments
                 gram (1,1) struct
                 cfg (1,1) struct
@@ -88,7 +89,7 @@ classdef localizationSupport
             support=struct('rank',dimension,'minimumStrength',minimumStrength, ...
                 'fullPoseSupported',dimension==3,'headingStrengthAfterPosition',headingStrength, ...
                 'headingSupported',headingStrength>threshold, ...
-                'sectorQualified',dimension==3 ...
+                'precisionMeetsFloor',dimension==3 ...
                     && min(eig(admitted-denominator*diag([cfg.iss.minimumPositionStrength*[1,1], ...
                         cfg.iss.minimumHeadingStrength])))>=0);
         end
@@ -332,14 +333,13 @@ classdef localizationSupport
             assert(v.certified,'VehicleLocalization:InfeasibleInvariantDesign','Temporary gains fail the recovered-metric certificate.');
             toPhysical=diag(theta.^[1,2,3,1,2,3,1,2]);
             E=eye(8);L=toPhysical*(h.P\[E(:,[1,4,7]),E(:,8)/theta]);
-            strengths=localizationSupport.poseSourceBounds(cfg);
             matched=struct('P',h.P,'T',toPhysical,'theta',theta,'scalingExponents',[1;2;3;1;2;3;1;2], ...
-                'poseStrengthFloor',strengths(:,2),'metricSource',"Hermitian translation endpoint LMIs with yaw completion");
+                'metricSource',"Real translation endpoint LMIs with yaw completion");
             runtime=struct('kind',cfg.kind,'P',h.P,'theta',theta,'toPhysical',toPhysical, ...
                 'linearOutputGain',L, ...
                 'lidarMatched',matched,'continuousCertificate',struct('design',h,'verification',v), ...
                 'nominalFusionLmiVerified',v.nominalFusionLmiVerified, ...
-                'designRoute',"Physical GNSS pose, order-normalized body outputs and Gram-weighted log-overlap gradient", ...
+                'designRoute',"Physical GNSS pose, order-normalized body outputs and bidirectional Cauchy feature score", ...
                 'actualOverlapCertified',false,'sampledSystemCertified',false,'scope',v.scope);
         end
 
@@ -458,11 +458,8 @@ classdef localizationSupport
 
         function [correction,audit,scaledLoss] = computeLidarMatchedCorrection(measurement,pose,poseJacobian,design,options)
         % computeLidarMatchedCorrection Continuous LiDAR injection and its discretization.
-        % A predicted-pose packet supplies the cost gradient and its Gram G,
-        % or residuals with their Jacobian and PSD precision. With pose gain L
-        % and design floor S, each scale contributes -2*L*S*((G+S)\gradient).
-        % A two-scale packet averages these contributions. The frozen step
-        % uses the same average of the individually weighted Grams.
+        % Inject the pose ascent directly through L. The local PSD matrix
+        % determines the affine implicit step and its numerical diagnostics.
             arguments
                 measurement (1,1) struct
                 pose (3,1) double {mustBeReal,mustBeFinite}
@@ -471,10 +468,9 @@ classdef localizationSupport
                 options.StepSize (1,1) double {mustBeReal,mustBeFinite,mustBeNonnegative} = 0
                 options.Discretization (1,1) string {mustBeMember(options.Discretization,["continuous","implicit","explicit"])} = "continuous"
             end
-            assert(all(isfield(design,{'P','T','theta','poseStrengthFloor'})) && all(ismember(fieldnames(design), ...
-                {'P','T','theta','poseStrengthFloor','scalingExponents','metricSource'})), ...
-                'VehicleLocalization:StaleInvariantDesign','Supply the current metric and LiDAR pose-strength floor.');
-            validateattributes(design.poseStrengthFloor,{'double'},{'real','finite','positive','size',[3,1]});
+            assert(all(isfield(design,{'P','T','theta'})) && all(ismember(fieldnames(design), ...
+                {'P','T','theta','scalingExponents','metricSource'})), ...
+                'VehicleLocalization:StaleInvariantDesign','Supply the current LiDAR injection metric.');
             P=design.P;T=design.T;theta=design.theta;n=size(P,1);
             assert(isreal(P) && isequal(size(P),[n,n]) && all(isfinite(P),'all') && ...
                 norm(P-P.','fro')<=1e-12*max(1,norm(P,'fro')), ...
@@ -537,21 +533,11 @@ classdef localizationSupport
                 denominator=measurement.gramDenominator;
             end
             gram=localizationSupport.decomposeLidarGram(matrix,denominator);
-            [weightedAscent,feedbackFactor]=conditionLidarGradient(-gradient,gram,design.poseStrengthFloor);
-            if isfield(measurement,'broadScale')
-                broad=measurement.broadScale;
-                assert(gradientMode && isequal(broad.linearizationPose(:),pose), ...
-                    'VehicleLocalization:StaleLidarLinearization','Both scales must use the predicted pose.');
-                validateattributes(broad.gradient,{'double'},{'real','finite','size',[3,1]});
-                broadGram=localizationSupport.decomposeLidarGram(broad.gram,broad.gramDenominator);
-                [broadAscent,broadFactor]=conditionLidarGradient(-broad.gradient,broadGram,design.poseStrengthFloor);
-                weightedAscent=weightedAscent/2+broadAscent/2;
-                feedbackFactor=[feedbackFactor;broadFactor]/sqrt(2);
-                representation="twoScalePoseGradient";
-            end
+            poseAscent=-gradient;
+            feedbackFactor=(sqrt(gram.eigenvalues)/sqrt(gram.denominator)).*gram.eigenvectors.';
             feedbackGram=feedbackFactor.'*feedbackFactor;
             C=poseJacobian*T;
-            force=(C.'*weightedAscent)/theta;
+            force=(C.'*poseAscent)/theta;
             rate=T*(metricFactor.'\(metricFactor\force));
             % Work in the at-most-three-dimensional pose subspace of whitened
             % state space to apply the frozen effective Gram implicitly.
@@ -565,7 +551,7 @@ classdef localizationSupport
                 correction=rate;
             elseif options.Discretization=="implicit"
                 scale=hypot(1/sqrt(step),singular);
-                coefficients=(V.'*(R*weightedAscent))/theta;
+                coefficients=(V.'*(R*poseAscent))/theta;
                 correction=T*(metricFactor.'\(directions*((coefficients./scale)./scale)));
                 loss=directions*diag((singular./scale).^2)*directions.';
             else
@@ -578,7 +564,7 @@ classdef localizationSupport
                 scaledLoss=metricFactor.'\(loss*metricFactor.');
             end
             energyRatio=norm(eye(n)-loss,2)^2;
-            audit=struct('gram',gram,'feedbackGram',feedbackGram,'weightedAscent',weightedAscent,'C',C,'dissipationMatrix',C.'*(feedbackGram/theta)*C, ...
+            audit=struct('gram',gram,'feedbackGram',feedbackGram,'poseAscent',poseAscent,'C',C,'dissipationMatrix',C.'*(feedbackGram/theta)*C, ...
                 'dissipationDenominator',1,'continuousCorrection',rate, ...
                 'maximumDissipationEigenvalue',peak^2,'requestedStep',options.StepSize, ...
                 'appliedStep',step,'explicitStepProduct',(sqrt(step)*peak)^2, ...
@@ -589,34 +575,18 @@ classdef localizationSupport
                 'scope',"Fixed-metric locally affine LiDAR channel only; no full-system or outage ISS claim");
         end
 
-        function measurement=evaluateOverlapGradient(fixedCloud,movingCloud,pose,cfg,positionStrength)
-        % evaluateOverlapGradient Correspondence-free LiDAR gradient at the observer prediction.
-        % Crop the local map, condition its moments on view, and weight map and
-        % source masses by available view reliability and temporal stability.
-        % Average the exact single-scale negative-log overlap (Cauchy-Schwarz
-        % divergence) gradient and normalized scan tangent Gram across evaluable shared
-        % semantic channels. Similarity is the geometric mean of normalized
-        % class overlaps. Optional uniform background reduces the influence of
-        % an unsupported class using the spatial density of the map crop.
-        % With positionStrength, also evaluate a broad field with added variance
-        % 1/(2*positionStrength) per axis after preparing the same components.
-        % gram/gramDenominator is the native field Gram. Its
-        % denominator is one unless the unscaled matrix is extremely large.
+        function packet=evaluateOverlapGradient(map,scan,pose,cfg)
+        % Bidirectional same-class score. The cost interface uses the gradient of -score.
             arguments
-                fixedCloud (1,1) struct
-                movingCloud (1,1) struct
+                map (1,1) struct
+                scan (1,1) struct
                 pose (3,1) double {mustBeReal,mustBeFinite}
-                cfg (1,1) struct = overlapGradientConfig()
-                positionStrength double = []
+                cfg (1,1) struct=overlapGradientConfig()
             end
-            broadVariance=0;
-            if ~isempty(positionStrength)
-                validateattributes(positionStrength,{'double'},{'real','finite','positive','scalar'});
-                broadVariance=0.5/positionStrength;
-            end
-            [measurement,matrix,denominator]=localizationSupport.semanticOverlapPacket( ...
-                fixedCloud,movingCloud,pose,cfg,false,broadVariance);
-            measurement.gram=matrix;measurement.gramDenominator=denominator;
+            timer=tic;
+            [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg);
+            packet=observerInternal.bidirectionalFeatureScore(fixed,moving,pose,cfg.localMapRadius);
+            packet.seconds=toc(timer);
         end
 
         function measurement=evaluateRegistrationOverlap(fixedCloud,movingCloud,pose,cfg)
@@ -627,120 +597,30 @@ classdef localizationSupport
                 pose (3,1) double {mustBeReal,mustBeFinite}
                 cfg (1,1) struct = overlapGradientConfig()
             end
-            [packet,matrix,denominator]=localizationSupport.semanticOverlapPacket(fixedCloud,movingCloud,pose,cfg,true,0);
-            measurement=struct('available',packet.available,'gradient',packet.gradient,'pairPrecision',matrix/denominator);
-        end
-    end
-
-    methods (Static, Access=private)
-        function [measurement,matrix,modelDenominator]=semanticOverlapPacket(fixedCloud,movingCloud,pose,cfg,registration,broadVariance)
-            timer=tic;matrix=zeros(3);modelDenominator=1;linearization=pose;pose=pose(:).';
-            assert(isequal(string(cfg.geometry.heightMode),"xy"),'VehicleLocalization:PlanarOverlapRequired', ...
-                'Feature-channel feedback requires the XY marginal.');
-            measurement=struct('gradient',zeros(3,1),'linearizationPose',linearization, ...
-                'available',false,'similarity',0,'minimumGramEigenvalue',NaN, ...
-                'mapComponents',0,'sourceComponents',0, ...
-                'sharedClasses',strings(1,0),'seconds',0, ...
-                'geometrySource',"per-feature-channel exact semantic overlap at the observer prediction");
-            measurement.channels=struct('name',{},'similarity',{},'rawSimilarity',{},'supportFraction',{},'gradient',{},'gram',{},'gramDenominator',{});
-            local=localizationSupport.selectLocalProbabilityCloud(fixedCloud,pose,cfg.localMapRadius);
-            if local.components.numComponents==0 || movingCloud.components.numComponents==0
-                measurement.seconds=toc(timer);return;
-            end
-            local=localizationSupport.conditionSemanticMapOnView(local,pose);
-            [f,m]=localizationSupport.prepareSemanticRegistration(local,movingCloud,cfg.geometry);
-            if isfield(f,'viewReliability')
-                f.mixtureWeight=f.mixtureWeight.*double(f.viewReliability(:));
-            end
-            if isfield(m,'temporalStability')
-                m.mixtureWeight=m.mixtureWeight.*double(m.temporalStability(:));
-            end
-            measurement.mapComponents=f.numComponents;measurement.sourceComponents=m.numComponents;
-            f.mean(:,1:2)=f.mean(:,1:2)-pose(1:2);
-            template=measurement;
-            [measurement,matrix,modelDenominator]=localizationSupport.evaluateScale( ...
-                measurement,f,m,pose,cfg,registration);
-            if broadVariance>0
-                f.covariance=f.covariance+broadVariance*eye(2);
-                m.covariance=m.covariance+broadVariance*eye(2);
-                [broad,broadGram,broadDenominator]=localizationSupport.evaluateScale( ...
-                    template,f,m,pose,cfg,false);
-                broad.gram=broadGram;
-                broad.gramDenominator=broadDenominator;
-                measurement.broadScale=broad;
-                measurement.available=measurement.available || broad.available;
-            end
-            measurement.seconds=toc(timer);
-        end
-
-        function [measurement,matrix,modelDenominator]=evaluateScale(measurement,f,m,pose,cfg,registration)
-            matrix=zeros(3);modelDenominator=1;
-            origin=[0,0,pose(3)];gradient=zeros(3,1);modelSum=zeros(3);
-            cYaw=cos(pose(3));sYaw=sin(pose(3));
-            toWorld=[cYaw,-sYaw,0;sYaw,cYaw,0;0,0,1];
-            shared=intersect(f.semanticName(f.mixtureWeight>0),m.semanticName(m.mixtureWeight>0));
-            measurement.sharedClasses=reshape(string(shared),1,[]);
-            useBackground=isfield(cfg,'uniformBackground') && cfg.uniformBackground;
-            if useBackground
-                validateattributes(cfg.localMapRadius,{'numeric'},{'real','finite','scalar','positive'});
-            end
-            logScore=0;count=0;hasSupport=false;commonDenominator=1;
-            for c=1:numel(shared)
-                measurement.channels(c)=struct('name',shared(c),'similarity',NaN,'rawSimilarity',NaN,'supportFraction',0, ...
-                    'gradient',nan(3,1),'gram',nan(3,3),'gramDenominator',1);
-                fixedClass=overlapClassComponents(f,shared(c));
-                movingClass=overlapClassComponents(m,shared(c));
-                if registration
-                    [fixedClass,movingClass]=localizationSupport.balanceSemanticDistributions(fixedClass,movingClass);
-                    [energy,ascent,pairPrecision]=localizationSupport.semanticGaussianOverlap(fixedClass,movingClass,origin);
-                else
-                    [fixedClass,movingClass,bodyGram]=localizationSupport.balanceSemanticDistributions(fixedClass,movingClass);
-                    [energy,ascent]=localizationSupport.semanticGaussianOverlap(fixedClass,movingClass,origin);
-                end
-                % The balanced fields have unit L2 norm. Their L1 masses
-                % convert the uniform disk density to the same overlap units.
+            measurement=struct('available',false,'gradient',zeros(3,1),'pairPrecision',zeros(3));
+            [fixed,moving]=prepareLocalFeatures(fixedCloud,movingCloud,pose,cfg);
+            if isempty(fixed),return;end
+            classes=intersect(fixed.semanticName(fixed.mixtureWeight>0),moving.semanticName(moving.mixtureWeight>0));
+            count=0;
+            for name=classes(:).'
+                f=overlapClassComponents(fixed,name);
+                m=overlapClassComponents(moving,name);
+                [f,m]=localizationSupport.balanceSemanticDistributions(f,m);
+                [energy,ascent,precision]=localizationSupport.semanticGaussianOverlap(f,m,[0,0,pose(3)]);
                 background=0;
-                if useBackground
-                    background=sum(fixedClass.mixtureWeight)*sum(movingClass.mixtureWeight)/(pi*cfg.localMapRadius^2);
+                if isfield(cfg,'uniformBackground') && cfg.uniformBackground
+                    background=sum(f.mixtureWeight)*sum(m.mixtureWeight)/(pi*cfg.localMapRadius^2);
                 end
-                denominator=energy+background;
-                if ~(denominator>realmin),continue;end
-                score=min(energy,1);
-                fraction=energy/denominator;
-                g=-ascent(:)/denominator;
-                similarity=(score+background)/(1+background);
-                measurement.channels(c).rawSimilarity=score;
-                measurement.channels(c).similarity=similarity;
-                measurement.channels(c).supportFraction=fraction;
-                measurement.channels(c).gradient=g;
-                if registration
-                    classMatrix=fraction*pairPrecision;
-                    classDenominator=1;
-                else
-                    classMatrix=toWorld*bodyGram*toWorld.';
-                    classDenominator=denominator;
-                    [measurement.channels(c).gram,measurement.channels(c).gramDenominator]= ...
-                        representFieldGram(classMatrix,denominator);
-                end
-                % Sum Gram fractions with multipliers at most one. Even a
-                % near-underflowing positive overlap retains its full gradient.
-                nextDenominator=min(commonDenominator,classDenominator);
-                modelSum=modelSum*(nextDenominator/commonDenominator)+classMatrix*(nextDenominator/classDenominator);
-                commonDenominator=nextDenominator;
-                logScore=logScore+log(similarity);
-                gradient=gradient+g;
-                hasSupport=hasSupport || energy>realmin;
+                total=energy+background;
+                if total<=realmin,continue;end
+                measurement.gradient=measurement.gradient-ascent(:)/total;
+                measurement.pairPrecision=measurement.pairPrecision+(energy/total)*precision;
+                measurement.available=measurement.available || energy>realmin;
                 count=count+1;
             end
             if count>0
-                gradient=gradient/count;
-                modelSum=modelSum/count;
-                modelSum=modelSum/2+modelSum.'/2;
-                measurement.gradient=gradient;
-                [matrix,modelDenominator]=representFieldGram(modelSum,commonDenominator);
-                measurement.similarity=exp(logScore/count);
-                if ~registration,measurement.minimumGramEigenvalue=min(eig(modelSum))/commonDenominator;end
-                measurement.available=hasSupport;
+                measurement.gradient=measurement.gradient/count;
+                measurement.pairPrecision=(measurement.pairPrecision+measurement.pairPrecision.')/(2*count);
             end
         end
     end
@@ -893,21 +773,14 @@ classdef localizationSupport
             end
         end
 
-        function [fixed, moving, scanGram] = balanceSemanticDistributions(fixed, moving)
+        function [fixed, moving] = balanceSemanticDistributions(fixed, moving)
         % balanceSemanticDistributions: Equalize shared class L2 energies for D2D.
         % Each shared semantic field has unit self energy, then receives 1/C of the
         % objective. The resulting overlap is the mean class-conditional normalized
         % overlap. This prevents long curb support from overwhelming sparse landmarks.
         % These internal weights scale the Hilbert-space inner product.
-        % The optional planar scanGram is the normalized scan tangent Gram in
-        % body translation and yaw coordinates, summed over independent classes.
             names=intersect(unique(fixed.semanticName(fixed.mixtureWeight>0)), ...
                 unique(moving.semanticName(moving.mixtureWeight>0)));
-            if nargout>2
-                assert(size(moving.mean,2)==2,'VehicleLocalization:MetricRequiresXY', ...
-                    'The rigid scan tangent Gram uses the XY marginal.');
-            end
-            scanGram=zeros(3);
             fixedWeights=zeros(size(fixed.mixtureWeight));
             movingWeights=zeros(size(moving.mixtureWeight));
             for name=names.'
@@ -915,12 +788,7 @@ classdef localizationSupport
                 f.mixtureWeight(f.semanticName~=name)=0;
                 m.mixtureWeight(m.semanticName~=name)=0;
                 fe=localizationSupport.semanticGaussianOverlap(f,f,[0 0 0]);
-                if nargout>2
-                    [me,rawGram]=observerInternal.fieldSelfGram(m);
-                    scanGram=scanGram+rawGram/max(me*numel(names),realmin);
-                else
-                    me=localizationSupport.semanticGaussianOverlap(m,m,[0 0 0]);
-                end
+                me=localizationSupport.semanticGaussianOverlap(m,m,[0 0 0]);
                 fixedWeights=fixedWeights+f.mixtureWeight/sqrt(max(fe*numel(names),realmin));
                 movingWeights=movingWeights+m.mixtureWeight/sqrt(max(me*numel(names),realmin));
             end
@@ -1746,33 +1614,23 @@ classdef localizationSupport
 end
 
 % LiDAR measurement and correction: local helpers
-function [weightedAscent,feedbackFactor]=conditionLidarGradient(ascent,gram,floorDiagonal)
-% For D=sqrt(S), diagonalize D^-1 G D^-1 using a square root of the Gram
-% numerator. Keep its denominator separate even when G would overflow.
-    D=diag(sqrt(floorDiagonal));
-    scanFactor=(sqrt(gram.eigenvalues).*gram.eigenvectors.')/D;
-    [~,sigma,U]=svd(scanFactor,'vector');
-    sigma(nnz(gram.eigenvalues)+1:end)=0; % Preserve exact null directions of the numerator.
-    rootDenominator=sqrt(gram.denominator);
-    scale=hypot(rootDenominator,sigma);
-    attenuation=rootDenominator./scale;
-    % 2 S (G+S)^-1 on the ascent gradient, and a square root of 2 S (G+S)^-1 G.
-    % Split the attenuation across the projection so a large raw gradient
-    % can have a finite response even when D\ascent alone would overflow.
-    modes=((attenuation.*U.')/D)*ascent;
-    weightedAscent=2*D*(U*(attenuation.*modes));
-    feedbackFactor=(sqrt(2)*(sigma./scale)).*(U.'*D);
-end
-
-function [gram,denominator]=representFieldGram(numerator,denominator)
-% Return ordinary Gram entries when they leave headroom for matrix products.
-% Otherwise retain the same matrix as a numerator and positive denominator.
-    if norm(numerator,'fro')<=sqrt(realmax)*denominator
-        gram=numerator/denominator;
-        denominator=1;
-    else
-        gram=numerator;
+function [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg)
+    assert(string(cfg.geometry.heightMode)=="xy",'VehicleLocalization:PlanarOverlapRequired', ...
+        'The map channel requires the XY marginal.');
+    validateattributes(cfg.localMapRadius,{'numeric'},{'real','finite','scalar','positive'});
+    local=localizationSupport.selectLocalProbabilityCloud(map,pose.',cfg.localMapRadius);
+    if local.components.numComponents==0 || scan.components.numComponents==0
+        fixed=[];moving=[];return
     end
+    local=localizationSupport.conditionSemanticMapOnView(local,pose.');
+    [fixed,moving]=localizationSupport.prepareSemanticRegistration(local,scan,cfg.geometry);
+    if isfield(fixed,'viewReliability')
+        fixed.mixtureWeight=fixed.mixtureWeight.*double(fixed.viewReliability(:));
+    end
+    if isfield(moving,'temporalStability')
+        moving.mixtureWeight=moving.mixtureWeight.*double(moving.temporalStability(:));
+    end
+    fixed.mean=fixed.mean-pose(1:2).';
 end
 
 function part=overlapClassComponents(components,name)

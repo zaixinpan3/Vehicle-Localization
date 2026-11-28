@@ -42,7 +42,7 @@ function estimate=integrate(data,cfg,lateral,L)
     G=gnssPositionSource(data,t);
     heading=localizationSupport.headingMeasurements(data,t,cfg);
     poseValid=G.valid & heading.valid;
-    overlapDiagnostics=struct('evaluated',false(n,1),'available',false(n,1),'similarity',nan(n,1), ...
+    overlapDiagnostics=struct('evaluated',false(n,1),'available',false(n,1),'similarity',nan(n,1),'logEvidence',nan(n,1), ...
         'minimumGramEigenvalue',nan(n,1),'seconds',nan(n,1),'gradient',nan(n,3), ...
         'channels',{cell(n,1)});
     alignment=struct('bodyOffset',[0;0],'bodyCovariance',zeros(2),'headingStdRad',0);
@@ -87,7 +87,7 @@ function estimate=integrate(data,cfg,lateral,L)
     gramBounds=nan(n,3);poseGramDenominator=ones(n,1);
     lidarPoseSupport=struct('rank',zeros(n,1),'minimumStrength',zeros(n,1), ...
         'fullPoseSupported',false(n,1),'headingStrengthAfterPosition',zeros(n,1), ...
-        'headingSupported',false(n,1),'sectorQualified',false(n,1), ...
+        'headingSupported',false(n,1),'precisionMeetsFloor',false(n,1), ...
         'correctionApplied',false(n,1),'sourceValid',false(n,1));
     for k=1:n
         dt=0;if k>1,dt=t(k)-t(k-1);end
@@ -119,14 +119,18 @@ function estimate=integrate(data,cfg,lateral,L)
         K=T\Kg;motionGain=theta*(P\Q.');
         B=K*(Cg*T)+motionGain*Q-scaledHeadingDrift;
         b=K*linearResidual+motionGain*motionResidual;
+        anchor=zeros(stateCount,1);
         lidarStep=zeros(stateCount,1);lidarLoss=zeros(stateCount);
         if L.valid(k)
-            measurement=L.evaluate(k,x([1,4,7]));
+            anchor=(eye(stateCount)+dt*B)\(dt*b);
+            mapPose=poseJacobian*(x+T*anchor);
+            measurement=L.evaluate(k,mapPose);
             assert(~isfield(measurement,'pose') && (isfield(measurement,'gradient') || isfield(measurement,'residual')), ...
                 'VehicleLocalization:ExternalLidarPose','LiDAR feedback must be evaluated at the prediction.');
             if isfield(measurement,'similarity') && isfield(measurement,'channels')
                 overlapDiagnostics.evaluated(k)=true;overlapDiagnostics.available(k)=measurement.available;
                 overlapDiagnostics.similarity(k)=measurement.similarity;overlapDiagnostics.seconds(k)=measurement.seconds;
+                overlapDiagnostics.logEvidence(k)=measurement.logEvidence;
                 overlapDiagnostics.minimumGramEigenvalue(k)=measurement.minimumGramEigenvalue;
                 overlapDiagnostics.gradient(k,:)=measurement.gradient.';
                 overlapDiagnostics.channels{k}=measurement.channels;
@@ -134,28 +138,25 @@ function estimate=integrate(data,cfg,lateral,L)
             end
         end
         if L.valid(k)
-            [lidarStep,audit,lidarLoss]=localizationSupport.computeLidarMatchedCorrection(measurement,x([1,4,7]),poseJacobian, ...
+            [lidarStep,audit,lidarLoss]=localizationSupport.computeLidarMatchedCorrection(measurement,mapPose,poseJacobian, ...
                 lidarInjection,StepSize=dt,Discretization="implicit");
             assert(audit.jumpNonexpansive,'VehicleLocalization:LidarJumpCertificateFailed', ...
                 'The numerical LiDAR jump failed its fixed-metric energy check.');
             lidarAudits{k}=audit;poseGrams(:,:,k)=audit.gram.matrix;
             S=audit.gram.matrix;poseGramDenominator(k)=audit.gram.denominator;
             gramBounds(k,:)=[min(eig(S(1:2,1:2))),S(3,3),norm(S(1:2,3))]/poseGramDenominator(k);
-            supportGram=audit.gram;
-            if isfield(measurement,'broadScale')
-                supportGram=localizationSupport.decomposeLidarGram(audit.feedbackGram);
-            end
-            support=localizationSupport.lidarPoseSupport(supportGram,cfg);
+            support=localizationSupport.lidarPoseSupport(audit.gram,cfg);
             for name=string(fieldnames(support)).'
                 lidarPoseSupport.(name)(k)=support.(name);
             end
             lidarPoseSupport.correctionApplied(k)=support.rank>0 && dt>0;
-            lidarStrength(k)=supportGram.minimumEigenvalue;
+            lidarStrength(k)=audit.gram.minimumEigenvalue;
         end
-        % One implicit increment couples all innovations at the prediction.
+        % The map model is centered at the onboard increment. Its affine
+        % intercept contributes lidarLoss*anchor to the joint equation.
         % Apply the frozen LiDAR resolvent using its thin SVD.
         lidarTransition=eye(stateCount)-lidarLoss;
-        delta=(eye(stateCount)+dt*lidarTransition*B)\(T\lidarStep+dt*lidarTransition*b);
+        delta=(eye(stateCount)+dt*lidarTransition*B)\(T\lidarStep+dt*lidarTransition*b+lidarLoss*anchor);
         onboard=dt*(b-B*delta);
         x=x+T*delta;
         gnssRate=Kg([1,4],:)*(linearResidual-(Cg*T)*delta);
@@ -165,7 +166,7 @@ function estimate=integrate(data,cfg,lateral,L)
             % Attribute the physical increment at the common implicit solution.
             lidarIncrements(k,:)=(T*(delta-onboard)).';
             rateCorrection=audit.continuousCorrection;
-            if dt>0,rateCorrection=(lidarStep-T*(lidarLoss*onboard))/dt;end
+            if dt>0,rateCorrection=lidarIncrements(k,:).'/dt;end
             correction(k,3:4)=rateCorrection([1,4]).';yawCorrection(k)=rateCorrection(7);
         end
         assert(all(isfinite(x)),'VehicleLocalization:NonfiniteObserver','Synchronous update became nonfinite.');
@@ -209,7 +210,7 @@ function estimate=integrate(data,cfg,lateral,L)
             'bodyAcceleration',accelerationValid,'bodyVelocityRows',velocityRows, ...
             'bodyAccelerationRows',accelerationRows), ...
         'allTheoremHypothesesVerified',false,'sampledSystemCertified',false, ...
-        'scope',"Sampled implementation of the common continuous-time design. The certificate assumes a compact operating set and a lower bound on total pose feedback. Frame diagnostics report measured motion and nominal LiDAR residual Gram strength. Synchronization is offline.");
+        'scope',"Sampled implementation of the common continuous-time design. The certificate assumes a compact operating set and a lower bound on total pose feedback. Frame diagnostics report measured motion and sampled LiDAR center precision. Synchronization is offline.");
     estimate.internalState=z;estimate.yawRate=z(:,8);
     estimate.diagnostics.intrinsicPrediction=intrinsicStates;
     estimate.diagnostics.invariantOutputs=invariantAudits;

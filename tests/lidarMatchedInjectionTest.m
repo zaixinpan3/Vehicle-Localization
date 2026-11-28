@@ -18,34 +18,20 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) lidarMatchedInjectionT
             testCase.verifyEqual(c,zeros(7,1),AbsTol=0);
             testCase.verifyEqual(a.gram.matrix*[1;0;0],zeros(3,1),AbsTol=0);
         end
-        function coupledGramUsesTheConfiguredFloorOnTheLeft(testCase)
+        function coupledPrecisionOnlyAffectsTheImplicitStep(testCase)
             cfg=mncavFullObserverConfig();
             cfg.iss.minimumPositionStrength=.42;cfg.iss.minimumHeadingStrength=.8;
             cfg=freshObserverTestConfig(cfg);r=localizationSupport.runtime(cfg);
-            C=eye(8);C=C([1,4,7],:);S=diag([.42,.42,.8]);
+            C=eye(8);C=C([1,4,7],:);
             G=[3,.4,1.2;.4,1.1,-.3;1.2,-.3,1.8];pose=zeros(3,1);
             m=struct('gradient',[.2;-.1;.04],'gram',.3*G,'gramDenominator',.3,'linearizationPose',pose);
             [rate,a]=localizationSupport.computeLidarMatchedCorrection(m,pose,C,r.lidarMatched);
-            expected=-2*r.linearOutputGain(:,1:3)*S*((G+S)\m.gradient);
+            expected=-r.linearOutputGain(:,1:3)*m.gradient;
             testCase.verifyEqual(rate,expected,AbsTol=1e-10);
-            testCase.verifyEqual(a.feedbackGram,2*S*((G+S)\G),AbsTol=1e-13);
+            testCase.verifyEqual(a.feedbackGram,G,AbsTol=1e-13);
             stale=r.lidarMatched;stale.unknownOption=1;
             testCase.verifyError(@()localizationSupport.computeLidarMatchedCorrection(m,pose,C,stale), ...
                 'VehicleLocalization:StaleInvariantDesign');
-        end
-        function gramAtTheFloorGivesUnitGradientWeight(testCase)
-            f=fixture();f.design.poseStrengthFloor=[.4;.4;.9];S=diag(f.design.poseStrengthFloor);
-            pose=zeros(3,1);m=struct('gradient',[1;.5;-.2],'gram',S,'linearizationPose',pose);
-            [rate,a]=localizationSupport.computeLidarMatchedCorrection(m,pose,f.G,f.design);
-            testCase.verifyEqual(rate,-(f.design.P\(f.G.'*m.gradient)),AbsTol=1e-13);
-            testCase.verifyEqual(a.feedbackGram,S,AbsTol=1e-14);
-        end
-        function largeFiniteGradientAndGramGiveABoundedRate(testCase)
-            f=fixture();f.design.poseStrengthFloor=[.25;.25;.97];pose=zeros(3,1);
-            m=struct('gradient',[1e308;0;0],'gram',diag([1e308,0,0]),'linearizationPose',pose);
-            [rate,a]=localizationSupport.computeLidarMatchedCorrection(m,pose,f.G,f.design);
-            testCase.verifyEqual(rate,-(f.design.P\(f.G.'*[.5;0;0])),AbsTol=1e-13);
-            testCase.verifyEqual(a.feedbackGram,diag([.5,0,0]),AbsTol=1e-14);
         end
         function oneLeverArmRetainsLateralYawAmbiguity(testCase)
             f=fixture();m=localizationSupport.buildLidarLineMeasurement([3,0;3,0],[3,0;3,0], ...
@@ -168,7 +154,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) lidarMatchedInjectionT
 end
 
 function f=fixture()
-    f.design=struct('P',eye(7)/4,'T',eye(7),'theta',1,'poseStrengthFloor',ones(3,1));
+    f.design=struct('P',eye(7)/4,'T',eye(7),'theta',1);
     f.G=zeros(3,7);f.G(1,1)=1;f.G(2,4)=1;f.G(3,7)=1;
 end
 

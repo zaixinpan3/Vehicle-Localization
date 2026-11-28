@@ -37,7 +37,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverContinuous
             lat=struct('time',t,'lateralVelocity',z,'yawRate',z,'sideSlipAngleRate',z);
             r=syntheticObserver.run(data,c,LateralInputs=lat);
             testCase.verifyTrue(r.diagnostics.nominalFusionLmiVerified);
-            testCase.verifyFalse(any(r.diagnostics.lidarPoseSupport.sectorQualified));
+            testCase.verifyFalse(any(r.diagnostics.lidarPoseSupport.precisionMeetsFloor));
             testCase.verifyEqual(r.diagnostics.poseGram,zeros(3,3,2));
             testCase.verifyFalse(r.diagnostics.allTheoremHypothesesVerified);
         end

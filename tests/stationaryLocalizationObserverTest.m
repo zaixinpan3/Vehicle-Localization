@@ -25,7 +25,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) stationaryLocalization
             testCase.verifyLessThan(abs(r.heading(end)),1e-4);
             fprintf('STATIONARY RECORDED t=20 position=%.12g headingRad=%.12g\n', ...
                 norm(r.position(end,:)),abs(r.heading(end)));
-            testCase.verifyTrue(all(s.sectorQualified));
+            testCase.verifyTrue(all(s.precisionMeetsFloor));
             testCase.verifyFalse(any(r.diagnostics.motionOutputValidity.bodyVelocity));
             testCase.verifyFalse(s.correctionApplied(1));
             testCase.verifyTrue(all(s.correctionApplied(2:end)));
@@ -60,7 +60,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) stationaryLocalization
             r=execute(f);s=r.diagnostics.lidarPoseSupport;
             testCase.verifyGreaterThan(min(squeeze(r.diagnostics.poseGram(3,3,:))),0);
             testCase.verifyFalse(any(s.headingSupported));
-            testCase.verifyFalse(any(s.sectorQualified));
+            testCase.verifyFalse(any(s.precisionMeetsFloor));
             testCase.verifyLessThan(max(s.headingStrengthAfterPosition),1e-20);
         end
         function headingStrengthMatchesMarginalInformation(testCase)
@@ -74,7 +74,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) stationaryLocalization
             cfg=mncavFullObserverConfig();gram=localizationSupport.decomposeLidarGram(.5*eye(3));
             s=localizationSupport.lidarPoseSupport(gram,cfg);
             testCase.verifyTrue(s.fullPoseSupported);
-            testCase.verifyFalse(s.sectorQualified);
+            testCase.verifyFalse(s.precisionMeetsFloor);
         end
         function unavailableFramesSkipInvalidPayloads(testCase)
             f=fixture();f.data.lidar.valid(:)=false;f.data.lidar.pose(:)=NaN;

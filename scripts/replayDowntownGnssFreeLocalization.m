@@ -5,7 +5,7 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
 % scorer. One externally supplied reference pose initializes the first query.
 % No reference trajectory is read here, including when initializing velocity.
 % The current LiDAR channel is the
-% correspondence-free overlap gradient (overlapGradientConfig) against the same
+% bidirectional Cauchy feature gradient against the same
 % projected map; its source horizons are the matcher's (same deskew,
 % perception, source window and odometry), built causally before the run.
     arguments
@@ -81,7 +81,7 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
         'deskew',"Measured wheel/gyro/lateral planar motion within valid segments; otherwise acquired scan unchanged", ...
         'deskewAppliedFrames',nnz(deskewApplied),'currentScanOnlyFrames',nnz(motionSegment==0),'tiltMode',inputs.tiltMode, ...
         'motionReconstruction',inputs.reconstruction,'pointAlignment',inputs.pointAlignment, ...
-        'referencePoint',"front LiDAR origin; unsurveyed point transport",'informationQualifiedFrames',nnz(estimate.diagnostics.lidarPoseSupport.sectorQualified));
+        'referencePoint',"front LiDAR origin; unsurveyed point transport",'precisionFloorFrames',nnz(estimate.diagnostics.lidarPoseSupport.precisionMeetsFloor));
     save(fullfile(outputFolder,'estimate.mat'),'estimate','cfg','report','-v7.3');
     f=fopen(fullfile(outputFolder,'summary.json'),'w');fprintf(f,'%s\n',jsonencode(report,PrettyPrint=true));fclose(f);disp(report);
 end
