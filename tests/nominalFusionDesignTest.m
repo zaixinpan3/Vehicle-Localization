@@ -14,7 +14,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) nominalFusionDesignTes
             c=freshObserverTestConfig();d=c.invariantDesign;r=localizationSupport.runtime(c);
             E=eye(8);theta=r.theta;
             testCase.verifyEqual(r.linearOutputGain(:,1:3),r.toPhysical*(d.P\E(:,[1,4,7])),AbsTol=1e-13);
-            testCase.verifyEqual(r.linearOutputGain(:,4),theta*r.toPhysical*(d.P\(r.toPhysical*E(:,8))),AbsTol=1e-13);
+            testCase.verifyEqual(r.linearOutputGain(:,4),(r.toPhysical/theta)*(d.P\E(:,8)),AbsTol=1e-13);
             testCase.verifyEqual(d.verification.matrixInequalities,2);
             source=d.verification.nominalFusion.worstEigenvalue;
             testCase.verifyLessThan([source.gnssOnly,source.lidarOnly,source.both],zeros(1,3));

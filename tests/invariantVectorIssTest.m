@@ -23,6 +23,36 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) invariantVectorIssTest
             errors=rotationErrors(mncavFullObserverConfig());
             testCase.verifyLessThan(max(errors),1e-12);
         end
+        function noisyBodyPairsRetainTheirDissipation(testCase)
+            c=freshObserverTestConfig();design=localizationSupport.runtime(c);
+            theta=design.theta;D=design.toPhysical/theta;J=[0,-1;1,0];
+            stream=RandStream('mt19937ar','Seed',2811);
+            for angle=[0,1e-9,-.3,1.2]
+                x=randn(stream,8,1);xh=randn(stream,8,1);x(7)=xh(7)+angle;
+                trueBody=localizationSupport.outputs(x,c);
+                estimate=localizationSupport.outputs(xh,c);
+                noise=.1*randn(stream,4,1); measured=trueBody+noise;
+                A=eye(2)+angle*J;
+                R=[cos(angle),-sin(angle);sin(angle),cos(angle)];
+                for mask=[1 1 1 1;1 1 0 0;0 0 1 1;1 0 0 1;0 0 0 0].'
+                    packet=struct('valid',logical(mask),'value',measured);
+                    [Q,res]=localizationSupport.linearizeMotion(xh,packet,design,c);
+                    actual=-2*(Q*(D\(x-xh))).'*(theta*res);
+                    expected=0;
+                    for k=1:2
+                        idx=2*k-1:2*k; active=logical(mask(idx));
+                        d=measured(idx)-estimate(idx);
+                        if all(active)
+                            b=(R-A)*trueBody(idx)-A*noise(idx);
+                        else
+                            b=(R-A)*trueBody(idx)+angle*J*(trueBody(idx)-estimate(idx))-noise(idx);
+                        end
+                        expected=expected+theta^(-2*k)*(-2*norm(d(active)+b(active)/2)^2+norm(b(active))^2/2);
+                    end
+                    testCase.verifyEqual(actual,expected,AbsTol=5e-13);
+                end
+            end
+        end
         function sharedSensorVectorReconstructsEveryPacketIncrement(testCase)
             c=mncavFullObserverConfig();v=[12;.4];a=[.3;1.2];dv=[.2;-.1];da=[-.04;.08];
             N=localizationSupport.measurementSecant(v,a,v+dv,a+da);

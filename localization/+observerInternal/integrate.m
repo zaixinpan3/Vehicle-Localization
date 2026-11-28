@@ -15,24 +15,30 @@ function estimate=integrate(data,cfg,lateral,L)
         h.longitudinalSpeed(low)=lateral.longitudinalSpeed(low);
     end
     [upstreamRate,rateValid]=observerInternal.upstreamYawRate(lateral);
-    velocityValid=motionValidity(h,'bodyVelocityValid',n) ...
-        & motionValidity(lateral,'velocityValid',n);
-    accelerationValid=motionValidity(h,'bodyAccelerationValid',n);
+    velocityRows=motionValidity(h,'bodyVelocityValid',n,2);
+    upstreamValid=motionValidity(lateral,'velocityValid',n,1);
+    if iscolumn(velocityRows)
+        velocityRows=repmat(velocityRows & upstreamValid,1,2);
+    else
+        velocityRows(:,2)=velocityRows(:,2) & upstreamValid;
+    end
+    accelerationRows=motionValidity(h,'bodyAccelerationValid',n,2);
+    if iscolumn(accelerationRows)
+        accelerationRows=repmat(accelerationRows,1,2);
+    end
+    velocityValid=all(velocityRows,2);accelerationValid=all(accelerationRows,2);
     fields=["longitudinalSpeed","longitudinalAcceleration","lateralAcceleration"];
-    for name=fields
-        valid=true(n,1);
-        if name=="longitudinalSpeed",valid=velocityValid;end
-        if any(name==["longitudinalAcceleration","lateralAcceleration"]),valid=accelerationValid;end
+    active=[velocityRows(:,1),accelerationRows];
+    for j=1:numel(fields)
+        name=fields(j);valid=active(:,j);
         assert(numel(h.(name))==n && all(isfinite(h.(name)(valid))), ...
             'VehicleLocalization:InvalidFullInput','Invalid aligned motion.');
         h.(name)=h.(name)(:);h.(name)(~valid)=0;
     end
-    for name="lateralVelocity"
-        valid=velocityValid;
-        assert(numel(lateral.(name))==n && all(isfinite(lateral.(name)(valid))), ...
-            'VehicleLocalization:InvalidFullInput','Invalid aligned lateral output.');
-        lateral.(name)=lateral.(name)(:);lateral.(name)(~valid)=0;
-    end
+    vy=lateral.lateralVelocity(:);
+    assert(numel(vy)==n && all(isfinite(vy(velocityRows(:,2)))), ...
+        'VehicleLocalization:InvalidFullInput','Invalid aligned lateral output.');
+    vy(~velocityRows(:,2))=0;lateral.lateralVelocity=vy;
     G=gnssPositionSource(data,t);
     heading=localizationSupport.headingMeasurements(data,t,cfg);
     poseValid=G.valid & heading.valid;
@@ -108,7 +114,7 @@ function estimate=integrate(data,cfg,lateral,L)
         Kg=continuous.linearOutputGain(:,rows);Cg=linearOutput(rows,:);observation=observation(rows);
         linearResidual=observation-Cg*x;
         packet=localizationSupport.measurements(speed,vy,h.longitudinalAcceleration(k), ...
-            h.lateralAcceleration(k),velocityValid(k),accelerationValid(k),cfg);
+            h.lateralAcceleration(k),velocityRows(k,:),accelerationRows(k,:),cfg);
         [Q,motionResidual,motionAudit]=localizationSupport.linearizeMotion(x,packet,continuous,cfg);
         K=T\Kg;motionGain=theta*(P\Q.');
         B=K*(Cg*T)+motionGain*Q-scaledHeadingDrift;
@@ -200,7 +206,8 @@ function estimate=integrate(data,cfg,lateral,L)
         'lidarOverlap',overlapDiagnostics, ...
         'lidarPoseSupport',lidarPoseSupport, ...
         'motionOutputValidity',struct('bodyVelocity',velocityValid, ...
-            'bodyAcceleration',accelerationValid), ...
+            'bodyAcceleration',accelerationValid,'bodyVelocityRows',velocityRows, ...
+            'bodyAccelerationRows',accelerationRows), ...
         'allTheoremHypothesesVerified',false,'sampledSystemCertified',false, ...
         'scope',"Sampled implementation of the common continuous-time design. The certificate assumes a compact operating set and a lower bound on total pose feedback. Frame diagnostics report measured motion and nominal LiDAR residual Gram strength. Synchronization is offline.");
     estimate.internalState=z;estimate.yawRate=z(:,8);
@@ -222,14 +229,17 @@ function estimate=integrate(data,cfg,lateral,L)
         ~certificate.allAuxiliaryOutputsRequired || all(estimate.diagnostics.allAuxiliaryOutputsAvailable);
 end
 
-function valid=motionValidity(h,name,n)
-% Missing masks preserve the existing measured-motion contract. Withdrawing
-% an output removes both its residual and feedback; invalid payloads are ignored.
-    valid=true(n,1);if ~isfield(h,name),return;end
-    value=h.(name);
-    assert(numel(value)==n && all(ismember(value(:),[0,1])), ...
-        'VehicleLocalization:InvalidMotionValidity','Motion validity must contain one Boolean per frame.');
-    valid=logical(value(:));
+function valid=motionValidity(h,name,n,columns)
+    valid=true(n,1);
+    if ~isfield(h,name),return;end
+    mask=h.(name);
+    if isvector(mask) && numel(mask)==n
+        mask=mask(:);
+    end
+    assert(size(mask,1)==n && (iscolumn(mask) || isequal(size(mask),[n,columns])) ...
+        && all(ismember(mask(:),[0,1])), ...
+        'VehicleLocalization:InvalidMotionValidity','Invalid motion availability dimensions or values.');
+    valid=logical(mask);
 end
 
 function s=gnssPositionSource(data,t)

@@ -16,9 +16,14 @@ function [aligned,lateral,metadata,selected]=alignFrameClock(data,lateralInput,c
         if name=="time",continue;end
         if any(name==["bodyVelocityValid","bodyAccelerationValid","yawRateValid"])
             mask=h.(name);
-            assert(isvector(mask) && numel(mask)==numel(h.time) && all(ismember(mask(:),[0,1])), ...
+            n=numel(h.time);
+            if isvector(mask) && numel(mask)==n
+                mask=mask(:);
+            end
+            assert((isequal(size(mask),[n,1]) || (name~="yawRateValid" && isequal(size(mask),[n,2]))) ...
+                && all(ismember(mask(:),[0,1])), ...
                 'VehicleLocalization:InvalidMotionValidity','Invalid native motion validity mask.');
-            mask=logical(mask(:));aligned.highRate.(name)=mask(left) & mask(right);
+            aligned.highRate.(name)=mask(left,:) & mask(right,:);
         else
             aligned.highRate.(name)=fullBlend(h.(name),left,right,fraction);
         end

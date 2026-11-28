@@ -34,11 +34,12 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) motionResponseTest < m
             testCase.verifyEqual(xa(4:6),zeros(3,1),AbsTol=1e-12);
             testCase.verifyEqual(xb(1:3),zeros(3,1),AbsTol=1e-12);
         end
-        function unitWeightStepUsesThePhysicalJacobian(testCase)
+        function implicitStepUsesTheOrderNormalizedJacobian(testCase)
             c=freshObserverTestConfig();d=localizationSupport.runtime(c);dt=.1;
             x=[0;-4;1;0;8;-.2;1.9;-.04];p=localizationSupport.measurements(8,.5,.8,-.3,true,true,c);
-            [value,H]=localizationSupport.outputs(x,c);C=H*d.toPhysical;
-            expected=x+d.toPhysical*((d.P+dt*d.theta*(C.'*C))\(dt*d.theta*C.'*(p.value-value)));
+            [value,H]=localizationSupport.outputs(x,c);
+            D=d.toPhysical/d.theta;N=diag(d.theta.^[-1,-1,-2,-2]);C=N*H*D;
+            expected=x+D*((d.P+dt*d.theta*(C.'*C))\(dt*d.theta*C.'*N*(p.value-value)));
             testCase.verifyEqual(localizationSupport.correct(x,p,dt,d,c),expected,AbsTol=1e-11);
         end
         function brakeAndRestartAreTrackedWithoutPoseFeedback(testCase,dt)
@@ -86,8 +87,9 @@ function worst=globalAxisResidual(cfg)
         angle=2*pi*rand(stream);x([3,6])=cfg.iss.maximumAcceleration*rand(stream)*[cos(angle);sin(angle)];
         x(7)=2*pi*rand(stream);x(8)=cfg.maximumBodyYawRate*(2*rand(stream)-1);
         [F,H]=localizationSupport.secants(x,x,cfg);predictor=T\(F*T)/t;
+        N=diag(t.^[-1,-1,-2,-2]);Q=N*H*(T/t);
         for mask=0:15
-            Ct=H(logical(bitget(mask,1:4)),:)*T;
+            Ct=Q(logical(bitget(mask,1:4)),:);
             for bound={eye(3),S,eye(3)+S}
                 W=d.P*predictor-Ct.'*Ct-C.'*bound{1}*C;
                 worst=max(worst,max(eig(W+W.'+d.lambda*eye(8))));

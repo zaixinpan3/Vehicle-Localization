@@ -152,11 +152,12 @@ classdef localizationSupport
         end
 
         %% Intrinsic observer and gain synthesis
-        function [next,r]=predict(state,dt,~)
+        function [next,r]=predict(state,dt,cfg)
         % Body yaw rate is an internal state, constant during the intrinsic step.
             r=state(8);
             A=zeros(8);A(1,2)=1;A(2,3)=1;A(4,5)=1;A(5,6)=1;A(7,8)=1;
-            A([3,6],[2,5])=r^2*eye(2);A([3,6],[3,6])=2*r*[0,-1;1,0];
+            turn=min(max(r,-cfg.maximumBodyYawRate),cfg.maximumBodyYawRate);
+            A([3,6],[2,5])=turn^2*eye(2);A([3,6],[3,6])=2*turn*[0,-1;1,0];
             next=(eye(8)-dt*A)\state;
         end
 
@@ -178,7 +179,9 @@ classdef localizationSupport
 
         function packet=measurements(speed,vy,ax,ay,velocityValid,accelerationValid,~)
         % Signed body components at the observer output point. Rate has its own row.
-            valid=logical([velocityValid;velocityValid;accelerationValid;accelerationValid]);
+            if isscalar(velocityValid),velocityValid=repmat(velocityValid,2,1);end
+            if isscalar(accelerationValid),accelerationValid=repmat(accelerationValid,2,1);end
+            valid=logical([velocityValid(:);accelerationValid(:)]);
             value=[speed;vy;ax;ay];
             value(~valid)=0;
             packet=struct('value',value,'valid',valid);
@@ -187,8 +190,11 @@ classdef localizationSupport
         function [Q,residual,audit]=linearizeMotion(state,packet,design,cfg)
             [value,H]=localizationSupport.outputs(state,cfg);
             active=logical(packet.valid);
-            Q=H(active,:)*design.toPhysical;
-            residual=packet.value(active)-value(active);
+            % The implicit step uses T = theta*D. Scale both sides by N/theta
+            % so its physical gain is theta*D*(P\D')*H'*N^2.
+            rowScale=design.theta.^[-2;-2;-3;-3];
+            Q=rowScale(active).*(H(active,:)*design.toPhysical);
+            residual=rowScale(active).*(packet.value(active)-value(active));
             audit=struct('innovation',packet.value-value,'valid',active, ...
                 'allAuxiliaryOutputsAvailable',all(active),'predicted',value);
         end
@@ -208,7 +214,7 @@ classdef localizationSupport
                 cfg.iss.minimumPositionStrength,cfg.iss.minimumHeadingStrength], ...
                 {'double'},{'real','finite','positive'});
             validateattributes([cfg.iss.maximumAcceleration,cfg.maximumBodyYawRate],{'double'},{'real','finite','nonnegative'});
-            inputs=struct('architecture',"common-pose-hermitian-endpoints-v1",'theta',z.theta, ...
+            inputs=struct('architecture',"common-pose-hermitian-endpoints-normalized-motion-v2",'theta',z.theta, ...
                 'lambda',z.lambda,'margin',z.margin,'solver',z.solver, ...
                 'iss',cfg.iss,'bodyYawRateBound',cfg.maximumBodyYawRate);
         end
@@ -301,7 +307,7 @@ classdef localizationSupport
             yawRateGain=NaN;
             if valid
                 angularColumn=P(7:8,7:8)\[0;1];
-                yawRateGain=z.theta^5*angularColumn(2);
+                yawRateGain=z.theta*angularColumn(2);
             end
             scope="Local continuous-time certificate for the physical pose and motion outputs, conditional on small disturbances, a compact operating set and a total pose feedback bound supplied by complete GNSS, informative LiDAR, or their combination. The lateral design domain and the sampled observer require separate checks.";
             v=struct('certified',valid,'nominalFusionLmiVerified',valid,'worstVertexEigenvalue',worst, ...
@@ -325,7 +331,7 @@ classdef localizationSupport
             v=localizationSupport.verifyInvariantDesign(h,cfg);
             assert(v.certified,'VehicleLocalization:InfeasibleInvariantDesign','Temporary gains fail the recovered-metric certificate.');
             toPhysical=diag(theta.^[1,2,3,1,2,3,1,2]);
-            E=eye(8);L=toPhysical*(h.P\[E(:,[1,4,7]),theta^3*E(:,8)]);
+            E=eye(8);L=toPhysical*(h.P\[E(:,[1,4,7]),E(:,8)/theta]);
             strengths=localizationSupport.poseSourceBounds(cfg);
             matched=struct('P',h.P,'T',toPhysical,'theta',theta,'scalingExponents',[1;2;3;1;2;3;1;2], ...
                 'poseStrengthFloor',strengths(:,2),'metricSource',"Hermitian translation endpoint LMIs with yaw completion");
@@ -333,13 +339,13 @@ classdef localizationSupport
                 'linearOutputGain',L, ...
                 'lidarMatched',matched,'continuousCertificate',struct('design',h,'verification',v), ...
                 'nominalFusionLmiVerified',v.nominalFusionLmiVerified, ...
-                'designRoute',"Physical GNSS pose, unit motion weights and Gram-weighted log-overlap gradient", ...
+                'designRoute',"Physical GNSS pose, order-normalized body outputs and Gram-weighted log-overlap gradient", ...
                 'actualOverlapCertified',false,'sampledSystemCertified',false,'scope',v.scope);
         end
 
         %% Finite nonlinear increment identities
         function [F,H,Hgnss]=secants(x,xhat,cfg)
-        % f(x)-f(xhat)=F*(x-xhat), likewise for all nonlinear outputs.
+        % Secants of the physical plant drift and its outputs.
         % These identities are finite differences, including at equal states.
             arguments
                 x (8,1) double {mustBeReal,mustBeFinite}

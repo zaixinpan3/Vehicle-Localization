@@ -151,7 +151,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) independentHeadingTest
         function intermittentGnssUsesOneDesign(testCase)
             [data,c,l]=fixture();d=localizationSupport.runtime(c);
             testCase.verifySize(d.linearOutputGain,[8,4]);
-            expected=d.toPhysical(7:8,7:8)*(d.P(7:8,7:8)\diag([1,d.theta^3]));
+            expected=d.toPhysical(7:8,7:8)*(d.P(7:8,7:8)\diag([1,1/d.theta]));
             testCase.verifyEqual(d.linearOutputGain(7:8,3:4),expected,RelTol=1e-13);
             testCase.verifyEqual(d.linearOutputGain(1:6,3:4),zeros(6,2));
             t=data.highRate.time;frames=(0:numel(t)-1).';

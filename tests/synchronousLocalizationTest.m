@@ -19,11 +19,12 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) synchronousLocalizatio
             d=r.observer.continuousDesign;T=d.toPhysical;P=d.P;h=.1;E=eye(8);
             C=E([1,4,7,8],:);Cp=C(1:3,:);A=E(:,7)*E(8,:);
             [value,H]=localizationSupport.outputs(x,f.cfg);
-            Q=H*T;K=T\d.linearOutputGain;
+            N=diag(d.theta.^[-1,-1,-2,-2]);
+            Q=N*H*(T/d.theta);K=T\d.linearOutputGain;
             y=[.8;0;0;0];ym=[8;0;0;0];yl=y(1:3);
             S=diag(d.lidarMatched.poseStrengthFloor);feedbackGram=2*S*((I+S)\I);
             D=P*(K*C-T\A)*T+d.theta*(Q.'*Q+Cp.'*feedbackGram*Cp);
-            b=P*K*(y-C*x)+d.theta*Q.'*(ym-value)+Cp.'*feedbackGram*(yl-Cp*x);
+            b=P*K*(y-C*x)+Q.'*N*(ym-value)+Cp.'*feedbackGram*(yl-Cp*x);
             expected=x+T*((P+h*D)\(h*b));
             testCase.verifyEqual(r.internalState(2,:).',expected,AbsTol=1e-9);
         end
@@ -130,6 +131,14 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) synchronousLocalizatio
             f=unaligned();f.cfg.synchronization.gnssMaximumBracket=.005;
             [d,~,~]=syntheticObserver.align(f.data,f.lateral,f.cfg);
             testCase.verifyFalse(any(d.gnss.valid));
+        end
+        function alignmentRequiresBothBracketsForEachBodyRow(testCase)
+            f=unaligned();t=f.data.highRate.time;
+            f.data.highRate.bodyAccelerationValid=[true(size(t)),t>=.02];
+            target=[.01;.015;.02];
+            aligned=observerInternal.alignFrameClock(f.data,f.lateral,f.cfg,target);
+            testCase.verifyEqual(aligned.highRate.bodyAccelerationValid, ...
+                logical([1,0;1,0;1,1]));
         end
         function alignmentDoesNotRestoreWithdrawnLpvAiding(testCase)
             f=unaligned();f.lateral.velocityValid=f.lateral.time<1;

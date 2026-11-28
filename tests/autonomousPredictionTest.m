@@ -10,9 +10,10 @@ classdef autonomousPredictionTest < matlab.unittest.TestCase
         function predictionUsesInternalBodyRateAtEverySpeed(testCase)
             c=mncavFullObserverConfig();h=.02;
             for speed=[0,.2,12]
-                for r=[-.7,0,.13]
+                for r=[-.7,0,.13,.7]
                     x=[1;speed;.6;2;.4;1.2;.3;r];y=localizationSupport.predict(x,h,c);
-                    testCase.verifyEqual(y-x,h*drift(y),AbsTol=4e-15);
+                    expected=drift(y,min(max(r,-c.maximumBodyYawRate),c.maximumBodyYawRate));
+                    testCase.verifyEqual(y-x,h*expected,AbsTol=4e-15);
                 end
             end
         end
@@ -44,8 +45,12 @@ classdef autonomousPredictionTest < matlab.unittest.TestCase
     end
 end
 
-function y=drift(x)
-    r=x(8);v=x([2,5]);a=x([3,6]);j=r^2*v+2*r*[-a(2);a(1)];
+function y=drift(x,turn)
+    r=x(8);
+    if nargin<2
+        turn=r;
+    end
+    v=x([2,5]);a=x([3,6]);j=turn^2*v+2*turn*[-a(2);a(1)];
     y=[v(1);a(1);j(1);v(2);a(2);j(2);r;0];
 end
 

@@ -114,6 +114,23 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverMotionAvai
             d.highRate.longitudinalAcceleration(:)=NaN;d.highRate.lateralAcceleration(:)=-1e8;
             b=execute(d,l,c);testCase.verifyEqual(a.z,b.z);
         end
+        function explicitRowsPreserveWheelAndLateralAcceleration(testCase)
+            [d,l,c]=fixture();n=numel(l.time);
+            l.velocityValid=false(n,1);l.lateralVelocity(:)=NaN;
+            d.highRate.bodyVelocityValid=true(n,2);
+            d.highRate.bodyAccelerationValid=repmat([false,true],n,1);
+            d.highRate.longitudinalAcceleration(:)=NaN;
+            d.highRate.lateralAcceleration(:)=2;
+            estimate=execute(d,l,c);
+            active=estimate.diagnostics.invariantOutputs{2}.valid;
+            testCase.verifyEqual(active,logical([1;0;0;1]));
+            d.highRate.bodyVelocityValid(:,1)=false;
+            freeWheel=execute(d,l,c);
+            testCase.verifyGreaterThan(estimate.velocity(2,1),freeWheel.velocity(2,1));
+            d.highRate.bodyAccelerationValid(:,2)=false;
+            freeBoth=execute(d,l,c);
+            testCase.verifyGreaterThan(freeWheel.acceleration(2,2),freeBoth.acceleration(2,2));
+        end
         function availableNanStillFailsValidation(testCase)
             [d,l,c]=fixture();d.highRate.longitudinalSpeed(2)=NaN;
             testCase.verifyError(@()execute(d,l,c),'VehicleLocalization:InvalidFullInput');

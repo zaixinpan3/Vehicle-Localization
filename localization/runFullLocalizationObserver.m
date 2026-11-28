@@ -10,7 +10,10 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % Missing/invalid measurements withdraw their own correction for that frame.
 % highRate.bodyVelocityValid selects signed body velocity (m/s).
 % bodyAccelerationValid independently selects body-axis inertial acceleration
-% (m/s^2) at the same output point. Absent masks mean all valid.
+% (m/s^2) at the same output point. Each mask may select a whole pair per
+% frame or its [longitudinal,lateral] components separately. An upstream
+% velocity gap withdraws a group-gated pair or the explicitly gated lateral
+% row. A missing highRate mask enables the pair subject to upstream validity.
 % LateralInputs.yawRate is the upstream yaw-rate observation in rad/s. Its
 % difference from the internal rate enters the first (linear) feedback term.
 % A finite value is active when yawRateValid is true (defaults to true).
