@@ -21,6 +21,16 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
                 testCase.verifyEqual(m.gradient(k),-(calc(pose+e)-calc(pose-e))/(2*e(k)),AbsTol=1e-7);
             end
         end
+        function alignedGaussianPairUsesItsCombinedPrecision(testCase)
+            [map,scan]=centeredEllipse();
+            cfg=overlapGradientConfig();
+            packet=localizationSupport.evaluateOverlapGradient(map,scan,zeros(3,1),cfg);
+            covariance=map.components.covariance+scan.components.covariance;
+            overlap=1/(2*pi*sqrt(det(covariance)));
+            background=1/(pi*cfg.localMapRadius^2);
+            precision=(overlap/(overlap+background))*(covariance\eye(2));
+            testCase.verifyEqual(packet.gram,blkdiag(precision,0),AbsTol=1e-12);
+        end
         function featureChannelsMatchIndependentClassEvaluations(testCase)
             [map,source,truth]=scene();pose=truth(:)+[0.35;-0.2;0.04];
             cfg=overlapGradientConfig();
@@ -193,7 +203,7 @@ function score=pairScore(map,scan,pose,rho)
         for j=1:scan.numComponents
             scatter=map.covariance(:,:,i)+rotation*scan.covariance(:,:,j)*rotation.';
             delta=map.mean(i,:).'-pose(1:2)-rotation*scan.mean(j,:).';
-            pairs(i,j)=(1+delta.'*(scatter\delta))^(-1.5)/(2*pi*sqrt(det(scatter)));
+            pairs(i,j)=exp(-0.5*delta.'*(scatter\delta))/(2*pi*sqrt(det(scatter)));
         end
     end
     a=map.mixtureWeight;b=scan.mixtureWeight;

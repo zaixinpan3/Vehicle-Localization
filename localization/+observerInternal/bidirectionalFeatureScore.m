@@ -69,8 +69,7 @@ function [score,g,H,mass]=directionalEvidence(reference,query,R,rho)
         qx=(d.*dx-b.*dy)./detS;
         qy=(a.*dy-b.*dx)./detS;
         squaredDistance=max(0,dx.*qx+dy.*qy);
-        scale=3./(1+squaredDistance);
-        pairDensity=reference.weight.*(1+squaredDistance).^(-1.5)./(2*pi*sqrt(detS));
+        pairDensity=reference.weight.*exp(-0.5*squaredDistance)./(2*pi*sqrt(detS));
         total=sum(pairDensity,1);
         weight=pairDensity./(rho+total).*query.weight(j).';
         score=score+log1p(total/rho)*query.weight(j);
@@ -80,10 +79,9 @@ function [score,g,H,mass]=directionalEvidence(reference,query,R,rho)
         % Differentiate both the rotated center and its scatter matrix.
         shapeDerivative=da.*qx.^2+2*db.*qx.*qy+dd.*qy.^2;
         logDetDerivative=(d.*da-2*b.*db+a.*dd)./detS;
-        yawDerivative=scale.*(qx.*lx+qy.*ly+.5*shapeDerivative)-.5*logDetDerivative;
-        g=g+[sum(weight.*scale.*qx,'all');sum(weight.*scale.*qy,'all');sum(weight.*yawDerivative,'all')];
-        centerWeight=weight.*scale;
-        wx=centerWeight.*d./detS;wxy=-centerWeight.*b./detS;wy=centerWeight.*a./detS;
+        yawDerivative=qx.*lx+qy.*ly+.5*shapeDerivative-.5*logDetDerivative;
+        g=g+[sum(weight.*qx,'all');sum(weight.*qy,'all');sum(weight.*yawDerivative,'all')];
+        wx=weight.*d./detS;wxy=-weight.*b./detS;wy=weight.*a./detS;
         xc=wx.*lx+wxy.*ly;yc=wxy.*lx+wy.*ly;
         H=H+[sum(wx,'all'),sum(wxy,'all'),sum(xc,'all'); ...
             0,sum(wy,'all'),sum(yc,'all');0,0,sum(lx.*xc+ly.*yc,'all')];
