@@ -10,30 +10,26 @@ function runMississippiBaselines(outputFolder,options)
     root=setupVehicleLocalization();addpath(fullfile(root,'scripts','baselines'));maxNumCompThreads(2);
     external=fullfile(fileparts(root),'RobustVehicleLocalization','external');addpath(genpath(fullfile(external,'YALMIP')));addpath(genpath(fullfile(external,'sedumi')));
     if ~isfolder(outputFolder),mkdir(outputFolder);end
-    [~,cfg]=synthesizeMncavInvariantDesign(mncavSmallOffsetObserverConfig());lc=lateralObserverConfig();ld=designLateralObserverGains(lc);
+    [~,cfg]=synthesizeMncavInvariantDesign(mncavFullObserverConfig());lc=lateralObserverConfig();ld=designLateralObserverGains(lc);
     [data,lateral,reference,meta]=inputs(options.Drive,options.TemporaryFolder,ld,lc,cfg);
     if options.PrepareOnly,return;end
-    % Move the physical receiver point to the assumed design point using a
-    % common sensor-only integrated heading. This is noisy preprocessing.
-    measured=mncavFullObserverConfig();lever=measured.gnss.outputPoint.bodyOffset(:)-cfg.gnss.outputPoint.bodyOffset(:);
-    t=data.highRate.time;yaw=reference(1,3)+cumtrapz(t,data.highRate.yawRate);
-    data.gnss.position=data.gnss.position-[cos(yaw)*lever(1)-sin(yaw)*lever(2),sin(yaw)*lever(1)+cos(yaw)*lever(2)];
+    t=data.highRate.time;
     v=[cos(reference(1,3)),-sin(reference(1,3));sin(reference(1,3)),cos(reference(1,3))]*[data.highRate.longitudinalSpeed(1);lateral.lateralVelocity(1)];
     cfg.initialState=[reference(1,1);v(1);0;reference(1,2);v(2);0;reference(1,3);0];
-    meta.gnssPreprocessing="Measured-to-design lever correction using one initialized gyro-integrated heading; uncertainty remains a measurement disturbance";
+    meta.gnssPreprocessing="Recorded BESTPOS at its calibrated receiver output point";
     meta.globalCertificate=localizationSupport.verifyInvariantDesign(cfg.invariantDesign,cfg);meta.actualMapCertified=false;
     meta.gnssPositionFrames=nnz(data.gnss.valid);meta.receiverHeadingFrames=nnz(data.gnssHeading.valid);
     meta.queryFrames=numel(t);meta.queryIntervalMedianS=median(diff(t));meta.evaluationDurationS=t(end)-t(1);
     meta.mapComponents=data.lidarOverlap.map.components.numComponents;meta.velocityValidFrames=nnz(lateral.velocityValid);
     meta.currentScanOnly=false;meta.referenceSource="Corrected receiver reference";if options.Drive==2,meta.referenceSource="Original INSPVA; post-40s evaluation";end
     meta.initialization="One reference pose; measured velocity; acceleration and internal rate zero";
-    save(fullfile(options.TemporaryFolder,"drive"+options.Drive+"_paired.mat"),'data','lateral','reference','cfg','meta','-v7.3');
+    save(fullfile(options.TemporaryFolder,"drive"+options.Drive+"_recorded_paired.mat"),'data','lateral','reference','cfg','meta','-v7.3');
     % Fixed grid calibrated on separate drive-2 prefix; caller can supply the
     % frozen choice through a compact parameter file, never fitted gains.
     tuningFile=fullfile(outputFolder,'ekf_tuning.json');
     assert(isfile(tuningFile),'VehicleLocalization:BaselineTuningRequired','Run tuneMississippiEkf on the declared calibration prefix before test replays.');
     tuning=jsondecode(fileread(tuningFile));
-    if ~isfield(tuning,'gridVersion') || tuning.gridVersion~=4 ...
+    if ~isfield(tuning,'gridVersion') || tuning.gridVersion~=5 ...
             || ~isfield(tuning,'observerArchitecture') || string(tuning.observerArchitecture)~=cfg.kind
         tuneMississippiEkf(outputFolder,options.TemporaryFolder);tuning=jsondecode(fileread(tuningFile));
     end

@@ -1,9 +1,8 @@
 function cache=prepareMississippiLocalizationClouds(matchingFolder,options)
 % prepareMississippiLocalizationClouds Recompute coarse horizons on recorded motion.
 % Preparation is reusable across estimator controls; each horizon uses only
-% current and preceding scans. Raw LiDAR IMU supplies causal tilt; reference
-% only one reference pose is read for the declared initial state; later pose
-% values are excluded from horizon construction. Installation compensation is fixed.
+% current and preceding scans. Raw LiDAR IMU supplies causal tilt. The pose
+% table supplies scan epochs only. Installation compensation is fixed.
     arguments
         matchingFolder (1,1) string=""
         options.SensorFolder (1,1) string="output/mncav_wheel_only_20260916/sensors"
@@ -35,9 +34,6 @@ function cache=prepareMississippiLocalizationClouds(matchingFolder,options)
     [motion,motionSegment]=integrateRecordedPlanarMotion(motionTime,values,calls.timeSeconds,motionValid);
     cfg=struct('perception',perceptionConfig("Mississippi"));mapFile=options.MapFile;
     if ~isempty(fieldnames(options.FrameCalibration)),cfg.perception.frameCalibration=validateLidarFrameCalibration(options.FrameCalibration);end
-    % Preserve the declared one-pose initialization, never later reference poses.
-    firstPose=readFramePoseTable(posePath,calls.frame(1));
-    initialPose=localizationSupport.poseRowToPlanarPose(firstPose(1,:))+[.5,-.4,deg2rad(2)];
     cfg.sourceWindow=localizationSourceWindowConfig();n=height(calls);sources=cell(n,1);
     currentSources=cell(n,1);
     mapCfg=featureMapBuildConfig();history=[];seconds=zeros(n,1);counts=zeros(n,1);
@@ -60,7 +56,7 @@ function cache=prepareMississippiLocalizationClouds(matchingFolder,options)
     % Keep map XYZ side information while retaining its exact XY geometry.
     fixed=map.cloud;
     cache=struct('sources',{sources},'currentSources',{currentSources},'fixed',fixed,'calls',calls,'cfg',cfg, ...
-        'seconds',seconds,'counts',counts,'clockModelId',clockModelId,'tilt',tilt,'initialPose',initialPose, ...
+        'seconds',seconds,'counts',counts,'clockModelId',clockModelId,'tilt',tilt, ...
         'sourceMap',mapFile,'motionSegment',motionSegment,'motionValidityPolicy',"uninterrupted-valid-motion-v1", ...
         'preparation',"Valid-motion coarse horizons; current scan only when motion is unavailable; no registration");
 end

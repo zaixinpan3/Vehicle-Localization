@@ -55,8 +55,7 @@ repeatability is inferred from spatial consistency across observations, rather
 than multiplied by the number of detections. `mapStability` reports the actual
 ingested frames, observed blocks and repeatability summaries. The production
 mapper's full-frame policy is unchanged by this transfer experiment.
-One initial reference pose is
-perturbed by `[0.5 m, -0.4 m, 2 degrees]`. Later reference poses are used only
+The first query uses its recorded reference pose directly. Later query poses are used only
 for scoring. `pose.json`, its velocity, and the route are never loaded. No
 independent raw GNSS channel is supplied. Point clouds are not deskewed and
 use existing Downtown perception thresholds, with the ground-height prior

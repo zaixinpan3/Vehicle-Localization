@@ -32,9 +32,8 @@ after 40 s. Both are same-pass consistency tests. BESTPOS is INS aided and
 correlated with the reference. Prior calibration/development already used these
 recordings; the present tuning split is not a new blind benchmark.
 
-The measured receiver lever is moved to the small-lever design point with one
-initialized gyro-integrated heading, shared by every estimator. Its error remains
-an observation disturbance. Each main experiment freshly solves global and
+Every estimator receives BESTPOS at the recorded antenna point and uses the
+measured installation geometry for its observation model. Each main experiment freshly solves global and
 lateral gains. Reused temporary inputs never load gain fields. The moving-start
 second recording uses one initial reference tilt and subsequent raw IMU/wheel
 updates. No later reference attitude enters that runtime tilt update.
@@ -76,7 +75,8 @@ NDT uses MATLAB R2026a `matchScans` on five deterministic sigma points per
 shared Gaussian component. This preserves each mean/covariance but ignores
 semantic labels and masses. It is a planar feature-front-end adaptation,
 not raw-scan NDT. Cell sizes 0.5/1/2 m are calibrated on twenty drive-2 prefix
-scans with supervised 0.3/-0.2 m and 2 degree seed offsets. The selected
+scans seeded from the preceding recorded pose, using the recorded initial pose
+for the first scan. The selected
 candidate must admit every calibration scan; uncentered pose-error second
 moments determine its fixed covariance. During evaluation only the current
 EKF prediction seeds NDT. No test-reference pose enters registration. NDT's

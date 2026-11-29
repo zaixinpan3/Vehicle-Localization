@@ -27,7 +27,10 @@ function runBessafaMississippiBaseline(folder,tmp)
     assert(min(eig(P))>0 && worst<-margin*.8 && theta*lambda>2*kf*max(eig(P)),'VehicleLocalization:BessafaVerification','Source certificate failed numerical verification.');
     summary=struct('theta',theta,'sigma',sigma,'kf',kf,'worstLmiEigenvalue',worst,'vertices',1024,'vehicle',mncavVehicleConfig(),'gainPolicy',"Fresh source-family LMI; no persisted gains",'inputReconstruction',"Linear adjacent sensor/GNSS endpoints when both fixes valid; no packet after the current endpoint. No stale GNSS interpolation through outages",'scope',"Conservative source-family member with Lipschitz extension, not authors code or best attainable tuning; actual maneuvers/low speed violate source assumptions");rows={};
     for drive=1:2
-        b=load(fullfile(tmp,"drive"+drive+"_paired.mat"),'data','lateral','reference');h=b.data.highRate;l=b.lateral;ref=b.reference;t=h.time-h.time(1);n=numel(t);v=[cos(ref(1,3)),-sin(ref(1,3));sin(ref(1,3)),cos(ref(1,3))]*[h.longitudinalSpeed(1);l.lateralVelocity(1)];origin=ref(1,1:2).';initial=[0;v(1);0;0;v(2);0];cfg=mncavSmallOffsetObserverConfig();lever=cfg.gnss.outputPoint.bodyOffset(:);yaw=ref(1,3)+cumtrapz(t,h.yawRate);gnss=b.data.gnss.position-[cos(yaw)*lever(1)-sin(yaw)*lever(2),sin(yaw)*lever(1)+cos(yaw)*lever(2)];
+        b=load(fullfile(tmp,"drive"+drive+"_recorded_paired.mat"),'data','lateral','reference');
+        h=b.data.highRate;l=b.lateral;ref=b.reference;t=h.time-h.time(1);n=numel(t);
+        v=[cos(ref(1,3)),-sin(ref(1,3));sin(ref(1,3)),cos(ref(1,3))]*[h.longitudinalSpeed(1);l.lateralVelocity(1)];origin=ref(1,1:2).';initial=[0;v(1);0;0;v(2);0];
+        cfg=mncavFullObserverConfig();lever=cfg.gnss.outputPoint.bodyOffset(:);yaw=ref(1,3)+cumtrapz(t,h.yawRate);gnss=b.data.gnss.position-[cos(yaw)*lever(1)-sin(yaw)*lever(2),sin(yaw)*lever(1)+cos(yaw)*lever(2)];
         valid=b.data.gnss.valid;
         timer=tic;
         [pose,failure]=simulate(initial,t,h,l,ref,gnss,origin,valid,1e-7,.02);seconds=toc(timer);

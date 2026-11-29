@@ -128,7 +128,7 @@ function [report,estimate]=runScene(folder,out,sceneName,tables,trial,lateralDes
     stability=mapStabilitySummary(fittedMap);
     map=localizationSupport.projectSemanticProbabilityCloud(temporalMapToProbabilityCloud(fittedMap),2);
     mappingSeconds=toc(timer);clear observations fittedMap;
-    scoreReference=reference(query,1:3);initial=struct('pose',scoreReference(1,:)+[.5,-.4,deg2rad(2)],'tilt',tilt(query(1),:));
+    scoreReference=reference(query,1:3);initial=struct('pose',scoreReference(1,:),'tilt',tilt(query(1),:));
     % Remove all frame-reference arrays before constructing the runtime inputs.
     % The retained scoreReference crosses only the evaluation boundary below.
     clear reference tilt poseIndex;

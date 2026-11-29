@@ -4,7 +4,7 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
 % motion. No registration replay, optimized pose or registration acceptance is
 % required. Historical motion caches without lateral validity are rejected.
 % BESTPOS is INS aided; scoring uses the corrected same-drive receiver reference.
-% Initialization retains one declared reference pose plus (0.5,-0.4 m,2 deg).
+% Initialize from the recorded pose at the first synchronized scan.
     arguments
         outputFolder (1,1) string="output/mncav_overlap_localization/observer"
         options.MatchingFolder (1,1) string=""
@@ -12,7 +12,7 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
         options.MapFile (1,1) string=""
         options.FrameCalibration (1,1) struct=struct()
     end
-    setupVehicleLocalization();
+    root=setupVehicleLocalization();
     if ~isfolder(outputFolder),mkdir(outputFolder);end
     overlapConfig=overlapGradientConfig();
     sensorFolder="output/mncav_wheel_only_20260916/sensors";
@@ -29,9 +29,9 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
         sourceCache=prepareMississippiLocalizationClouds(options.MatchingFolder, ...
             MotionInputs=motion,MapFile=options.MapFile,FrameCalibration=options.FrameCalibration);
     end
-    assert(all(isfield(sourceCache,{'tilt','initialPose','sourceMap','motionSegment','motionValidityPolicy'})) && ...
+    assert(all(isfield(sourceCache,{'tilt','sourceMap','motionSegment','motionValidityPolicy'})) && ...
         sourceCache.motionValidityPolicy=="uninterrupted-valid-motion-v1", ...
-        'VehicleLocalization:CoarseCacheMismatch','Regenerate the source cache with current provenance and initialization.');
+        'VehicleLocalization:CoarseCacheMismatch','Regenerate the source cache with current provenance.');
     localizationSupport.assertSensorOnlyLidarTilt(sourceCache.tilt);
     assert(isequaln(sourceCache.cfg.sourceWindow,localizationSourceWindowConfig()) && ...
         string(sourceCache.clockModelId)==prepared.clockModelId, ...
@@ -62,7 +62,11 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
     [covered,sourceIndex]=ismember(t,calls.timeSeconds);
     assert(all(covered),'VehicleLocalization:CoarseCacheMismatch','Source clocks must cover every aligned frame.');
     sourceClouds=sourceCache.sources(sourceIndex);
-    pose=sourceCache.initialPose;rotation=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
+    mapCfg=featureMapBuildConfig();
+    initialFrame=calls.frame(sourceIndex(1));
+    initialRow=readFramePoseTable(fullfile(root,'data',mapCfg.poseMatchCsvPath),initialFrame);
+    pose=localizationSupport.poseRowToPlanarPose(initialRow);
+    rotation=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
     velocity=rotation*[h.longitudinalSpeed(1);lateral.lateralVelocity(1)];
     cfg.initialState=[pose(1);velocity(1);0;pose(2);velocity(2);0;pose(3)];
     data.lidarOverlap=struct('map',sourceCache.fixed,'sources',{sourceClouds},'valid',true(n,1),'config',overlapConfig);
@@ -89,30 +93,9 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
         'velocityAidingFrames',nnz(lateral.velocityValid),'sourceMap',sourceCache.sourceMap,'sourcePreparationSeconds',sum(sourceCache.seconds), ...
         'gnssInformationAddedToLidar',false,'referencePositionInput',false,'zeroLidarProcessingDelay',true, ...
         'offlineSynchronization',true,'gnssOutputPointCalibration',cfg.gnss.outputPoint, ...
-        'initialization',"One reference pose plus declared offset, wheel/lateral velocity; acceleration and internal yaw rate start at zero", ...
+        'initialFrame',initialFrame,'initialization',"Recorded synchronized pose and wheel/lateral velocity at the first aligned scan; acceleration and internal yaw rate start at zero", ...
         'limitations',"Same-drive map and reference; INS-aided BESTPOS correlated with reference; offline motion reconstruction"), ...
         'design',runs{1}.estimate.observer,'metrics',metrics);
-    accepted=runs{1}.estimate.diagnostics.lidarOverlap.available;
-    % Old timestamp-warped trajectories are not paired with corrected epochs.
-    % Receiver transport changes the measured point while sharing the same metric.
-    zeroPointCfg=cfg;zeroPointCfg.gnss.outputPoint.bodyOffset=[0;0];
-    controlRows=cell(0,8);controlNames=["unaligned","uncertainty_only","geometry_only","aligned"];
-    for k=1:numel(controlNames)
-        controlCfg=cfg;
-        if ismember(controlNames(k),["unaligned","uncertainty_only"])
-            controlCfg=zeroPointCfg;
-        end
-        if ismember(controlNames(k),["unaligned","geometry_only"])
-            controlCfg.gnss.outputPoint.bodyCovariance=zeros(2);controlCfg.gnss.outputPoint.headingStdRad=0;
-        end
-        control=runFullLocalizationObserver(data,controlCfg,LateralInputs=lateral);
-        controlRows(end+1,:)=[{controlNames(k)},num2cell(score(control.pose,reference)), ...
-            {rms(vecnorm(control.position(accepted,:)-reference(accepted,1:2),2,2))}]; %#ok<AGROW>
-    end
-    report.alignmentControls=cell2table(controlRows,VariableNames={'method','positionRmseM', ...
-        'positionMedianM','positionP95M','positionMaximumM','fractionAtMost10cm','headingRmseDeg','acceptedPositionRmseM'});
-    report.alignmentControlGainPolicy="One Hermitian endpoint design shared by all receiver geometry controls";
-    writetable(report.alignmentControls,fullfile(outputFolder,'alignment_controls.csv'));
     wheel=prepared.wheelVelocity;
     save(fullfile(outputFolder,'experiment.mat'),'data','lateral','lateralDesign','cfg','runs','reference','wheel','report','bestpos','-v7.3');
     writetable(metrics,fullfile(outputFolder,'metrics.csv'));
