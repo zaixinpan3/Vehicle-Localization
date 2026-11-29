@@ -21,6 +21,7 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
     assert(metadata.measurementOnly && ~metadata.gnssExported && ~metadata.clock.referencePoseUsed);
     inputs=prepareDowntownMotionInputs(datasetFolder,lateralDesign);save(fullfile(outputFolder,'motion_inputs.mat'),'inputs','-v7.3');
     source=load(mapFile,'cloud');map=localizationSupport.projectSemanticProbabilityCloud(source.cloud,2);
+    localizationSupport.validateRegistrationCalibration(map,struct('frameCalibration',protocol.perceptionToNative));
     [ids,native,t]=downtownReplayFrameSchedule(datasetFolder,inputs);n=numel(t);
     assert(n>=2 && isempty(intersect(ids,source.cloud.trainingFrameIndices)),'VehicleLocalization:EvaluationLeakage','Query acquisitions must not enter the map.');
     h=struct('time',t);
@@ -43,10 +44,12 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
     deadReckoning=[prior(1:2)+relativeXY*R.',atan2(sin(prior(3)+motion(:,3)-motion(1,3)),cos(prior(3)+motion(:,3)-motion(1,3)))];
     data=struct('highRate',h);history=[];timings=zeros(n,3);
     p=perceptionConfig("Downtown");p.featureNames=protocol.featureNames;
+    p.frameCalibration=protocol.perceptionToNative;
     sourceSettings=struct('perception',p,'sourceWindow',protocol.sourceWindow);
     sources=cell(n,1);deskewApplied=false(n,1);
     for k=1:n
         timerFrame=tic;frame=loadPointCloudFrame(fullfile(datasetFolder,'pointClouds.mat'),ids(k));[frame,deskewApplied(k)]=deskewDowntownMotionFrame(frame,inputs);
+        frame=mountDowntownReferenceFrame(frame,p.frameCalibration);
         current=perceiveCoarseProbabilityCloud(frame,sourceSettings.perception);
         [sources{k},history]=localizationSupport.updateLocalizationSourceWindow(current,t(k),motion(k,:),history,sourceSettings.sourceWindow,motionSegment(k));
         timings(k,1)=toc(timerFrame);

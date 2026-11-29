@@ -25,12 +25,12 @@ function report=runDowntownReferenceExperiment(datasetRoot,outputRoot,options)
             if ~isfile(fullfile(mapFolder,'map_summary.json'))
                 assert(strlength(options.MapRoot)==0,'VehicleLocalization:MissingFrozenMap','The supplied frozen map is unavailable.');
                 buildDowntownReferenceFeatureMap(dataset,mapFolder);
-            elseif strlength(options.MapRoot)==0
+            else
                 saved=jsondecode(fileread(fullfile(mapFolder,'map_summary.json')));
                 assert(isfield(saved,'mapPerceptionVersion') && ...
                     string(saved.mapPerceptionVersion)==protocol.mapPerceptionVersion, ...
                     'VehicleLocalization:StaleFineMap', ...
-                    'Choose a fresh output folder to rebuild fine features, or explicitly supply the frozen MapRoot.');
+                    'Rebuild the map with the current Downtown perception configuration.');
             end
             inputs=prepareDowntownMotionInputs(dataset,lateralDesign);[ids,native]=downtownReplayFrameSchedule(dataset,inputs);
             packet=readDowntownInitialPose(dataset,ids(1),native(1));

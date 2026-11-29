@@ -1,25 +1,28 @@
 function report=buildDowntownReferenceFeatureMap(datasetFolder,outputFolder)
 % buildDowntownReferenceFeatureMap Four-class map from selected offline poses.
 % Only odd original raw frame IDs enter mapping. Even queries remain excluded.
-% Mapping deskew uses reference SE3 interpolation; source clouds retain raw axes.
+% Mapping deskew uses reference SE3 interpolation; features are classified in mount axes and registered through native axes.
     setupVehicleLocalization();if ~isfolder(outputFolder),mkdir(outputFolder);end
     protocol=downtownReferenceReplayConfig();poses=readtable(fullfile(datasetFolder,'mapping_poses.csv'));
     frames=readtable(fullfile(datasetFolder,'frames.csv'));matPath=buildDowntownReferenceClouds(datasetFolder);
     chosen=poses.frame_index(mod(poses.frame_index,2)==protocol.mapFrameParity & poses.lidar_stamp_sec<poses.lidar_stamp_sec(end)-.1002);
     p=perceptionConfig("Downtown","offline");p.featureNames=protocol.featureNames;
+    p.frameCalibration=protocol.perceptionToNative;
     cfg=featureMapBuildConfig();cfg.perceptionProfile="Downtown";cfg.frameCalibration=p.frameCalibration;cfg.featureNames=protocol.featureNames;cfg.logEnabled=false;
     cfg.temporalMap.frameCalibration=p.frameCalibration;
     featureData=struct('featureNames',protocol.featureNames,'frameIndices',chosen.', ...
         'frameCalibration',p.frameCalibration,'framePoseTable',readFramePoseTable(fullfile(datasetFolder,'mapping_poses.csv'),chosen), ...
         'pointsByFeatureFrame',{cell(4,numel(chosen))},'counts',zeros(numel(chosen),4));
-    loadFrame=@(id) deskewReferenceMappingFrame(loadPointCloudFrame(matPath,id),poses);
+    loadFrame=@(id) mountDowntownReferenceFrame( ...
+        deskewReferenceMappingFrame(loadPointCloudFrame(matPath,id),poses),p.frameCalibration);
     timer=tic;
     for j=1:numel(chosen)
         frame=loadFrame(chosen(j));
         perception=perceiveFrame(frame,p);xyz=[double(frame.x(:)),double(frame.y(:)),double(frame.z(:))];
         for c=1:4
             mask=perception.featureMasks.(protocol.featureNames(c));valid=logical(mask(:)) & all(isfinite(xyz),2);
-            points=registerPointsToGlobalFrame(xyz(valid,:),featureData.framePoseTable(j,:));featureData.counts(j,c)=size(points,1);
+            native=xyz(valid,:)*p.frameCalibration.rotation.';
+            points=registerPointsToGlobalFrame(native,featureData.framePoseTable(j,:));featureData.counts(j,c)=size(points,1);
             % The sequence-level curb decision uses all measured returns.
             if protocol.featureNames(c)~="curb"
                 points=mapRepresentatives(points,cfg.temporalMap.defaultParams);
