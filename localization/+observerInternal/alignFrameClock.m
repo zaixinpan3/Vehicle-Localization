@@ -69,6 +69,7 @@ function [aligned,lateral,metadata,selected]=alignFrameClock(data,lateralInput,c
             aligned.gnssHeading=rmfield(heading,{'waitSeconds'});
         else
             aligned.gnss.heading=heading.heading;
+            if isfield(heading,'headingStdRad'),aligned.gnss.headingStdRad=heading.headingStdRad;end
         end
         gnssWait=max(gnssWait,heading.waitSeconds);
     end

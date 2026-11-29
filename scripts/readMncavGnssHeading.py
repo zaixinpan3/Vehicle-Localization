@@ -45,7 +45,7 @@ def heading_packet(bag, first_week, first_seconds, fix_time, longitude, latitude
     calibration = json.loads((ROOT / "config/mncavGnssHeading.json").read_text())
     week, seconds, baseline, sigma, status, typ = read_heading2(bag).T
     time = (week - first_week) * 604800 + (seconds - first_seconds) + fix_time[0]
-    valid = (status==0) & (typ!=0) & np.isfinite(baseline) & np.isfinite(sigma)
+    valid = (status==0) & (typ!=0) & np.isfinite(baseline) & np.isfinite(sigma) & (sigma>=0)
     valid &= (time>=fix_time[0]) & (time<=fix_time[-1])
     if not np.all(np.diff(time)>0):
         raise ValueError("HEADING2 receiver timestamps must increase")
@@ -58,7 +58,8 @@ def heading_packet(bag, first_week, first_seconds, fix_time, longitude, latitude
         body = baseline[valid] - calibration["clockwiseBodyToReportedBaselineDeg"]
         yaw = np.deg2rad(90-body+convergence)
         heading[valid] = np.arctan2(np.sin(yaw), np.cos(yaw))
-    packet = dict(time=time.tolist(), heading=heading.tolist(),
+    reported_std = [float(v) if np.isfinite(v) else None for v in np.deg2rad(sigma)]
+    packet = dict(time=time.tolist(), heading=heading.tolist(), headingStdRad=reported_std,
                   valid=valid.tolist(), delay=0, source=TOPIC, clockModelId=clock_id,
                   computedSamples=int((status==0).sum()), validSamples=int(valid.sum()))
     if len(time) > 1:

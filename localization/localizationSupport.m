@@ -96,7 +96,8 @@ classdef localizationSupport
 
         function packet=headingMeasurements(data,t,cfg)
         % Independent receiver heading in radians; no reliability estimate is required.
-        % Interpolate the shortest arc; reject invalid endpoints and long gaps.
+        % Interpolate the shortest arc. Carry optional receiver standard deviations
+        % with the same bracket, without assuming independent endpoint errors.
             t=t(:);n=numel(t);
             packet=struct('time',t,'heading',nan(n,1), ...
                 'valid',false(n,1),'delay',0,'waitSeconds',zeros(n,1));
@@ -116,8 +117,15 @@ classdef localizationSupport
                 && numel(angle)==numel(time) ...
                 && numel(valid)==numel(time) && all(ismember(valid,[0,1])), ...
                 'VehicleLocalization:InvalidHeadingInput','Invalid independent heading packet dimensions.');
-            if isempty(time),return;end
             valid=logical(valid) & ~isnan(angle);
+            if isfield(h,'headingStdRad')
+                sigma=h.headingStdRad(:);
+                assert(isnumeric(sigma) && isreal(sigma) && numel(sigma)==numel(time) && ...
+                    all(isfinite(sigma(valid)) & sigma(valid)>=0), ...
+                    'VehicleLocalization:InvalidHeadingInput','Valid heading standard deviations must be finite, nonnegative radians.');
+                packet.headingStdRad=nan(n,1);
+            end
+            if isempty(time),return;end
             assert(isreal(angle) && all(isfinite(angle(valid))), ...
                 'VehicleLocalization:InvalidHeadingInput','Valid heading requires finite radians.');
             maximumBracket=cfg.synchronization.gnssMaximumBracket;
@@ -125,6 +133,9 @@ classdef localizationSupport
             validateattributes(maximumBracket,{'numeric'},{'real','finite','positive','scalar'});
             [a,b,w,ok]=observerInternal.frameBrackets(time,t,maximumBracket);
             ok=ok & valid(a) & valid(b);
+            if isfield(h,'headingStdRad')
+                packet.headingStdRad(ok)=(1-w(ok)).*sigma(a(ok))+w(ok).*sigma(b(ok));
+            end
             for k=find(ok).'
                 delta=atan2(sin(angle(b(k))-angle(a(k))),cos(angle(b(k))-angle(a(k))));
                 packet.heading(k)=atan2(sin(angle(a(k))+w(k)*delta),cos(angle(a(k))+w(k)*delta));

@@ -60,6 +60,15 @@ function estimate=integrate(data,cfg,lateral,L)
     recovered=isfinite(recoveredHeading);
     angularObservation(recovered)=recoveredHeading(recovered);
     angularValid=heading.valid | recovered;
+    headingWeight=ones(n,1);
+    if isfield(heading,'headingStdRad') && any(heading.valid)
+        scale=cfg.gnss.headingErrorScaleRad;
+        validateattributes(scale,{'numeric'},{'scalar','real','finite','positive'});
+        % Relative weight against the receiver's calibrated angular error scale.
+        % This conditions the measurement before the fixed-gain joint update.
+        sigma=heading.headingStdRad(heading.valid);
+        headingWeight(heading.valid)=(scale./hypot(scale,sigma)).^2;
+    end
     [continuous,cfg]=localizationSupport.designFullObserverGains(cfg);
     lidarInjection=continuous.lidarMatched;
     stateCount=8;
@@ -99,9 +108,11 @@ function estimate=integrate(data,cfg,lateral,L)
         observation=linearOutput*x;
         antennaYaw=x(7);
         if angularValid(k)
-            antennaYaw=angularObservation(k);
-            headingInnovation(k)=atan2(sin(antennaYaw-x(7)),cos(antennaYaw-x(7)));
-            observation(3)=x(7)+headingInnovation(k);
+            difference=angularObservation(k)-x(7);
+            headingInnovation(k)=atan2(sin(difference),cos(difference));
+            % Use the same quality-conditioned short arc for heading and lever arm.
+            antennaYaw=x(7)+headingWeight(k)*headingInnovation(k);
+            observation(3)=antennaYaw;
         end
         if G.valid(k)
             gnssPosition(k,:)=localizationSupport.correctGnssOutputPoint(G.values(k,:),[],antennaYaw,alignment);
@@ -188,7 +199,8 @@ function estimate=integrate(data,cfg,lateral,L)
         'lidarIncrement',lidarIncrements, ...
         'lidarGramBounds',gramBounds, ...
         'independentHeadingValid',heading.valid, ...
-        'independentHeadingInnovation',measuredInnovation,'recoveredHeading',recoveredHeading, ...
+        'independentHeadingInnovation',measuredInnovation,'headingMeasurementWeight',headingWeight, ...
+        'recoveredHeading',recoveredHeading, ...
         'observedMotionEnvelopeSatisfied', ...
             all(velocityValid) && all(accelerationValid) ...
             && all(speedInDomain) ...

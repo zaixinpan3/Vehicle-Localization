@@ -42,6 +42,26 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gnssOutputPointTest < 
             end
             testCase.verifyEqual(r.diagnostics.gnssPositionAtObserverPoint,expected,AbsTol=1e-12);
         end
+        function reportedQualityConditionsLeverAndHeadingTogether(testCase)
+            f=offsetInput(fixture());
+            f.cfg.initialState(7)=pi-.05;
+            f.data.gnss.heading(:)=-pi+.05;
+            scale=f.cfg.gnss.headingErrorScaleRad;
+            f.data.gnss.headingStdRad=2*scale*ones(size(f.data.gnss.heading));
+            f.data.gnss.headingStdRad(1)=0;
+            [data,lateral]=syntheticObserver.align(f.data,f.lateral,f.cfg);
+            testCase.verifyEqual(data.gnss.headingStdRad,f.data.gnss.headingStdRad);
+            f.data=data;f.lateral=lateral;r=run(f);d=r.diagnostics;
+            testCase.verifyTrue(all(d.independentHeadingValid));
+            testCase.verifyEqual(d.headingMeasurementWeight,[1;.2*ones(numel(r.time)-1,1)],AbsTol=1e-14);
+            yaw=d.intrinsicPrediction(:,7)+d.headingMeasurementWeight.*d.independentHeadingInnovation;
+            offset=f.cfg.gnss.outputPoint.bodyOffset;
+            delta=[cos(yaw)*offset(1)-sin(yaw)*offset(2),sin(yaw)*offset(1)+cos(yaw)*offset(2)];
+            testCase.verifyEqual(d.gnssPositionAtObserverPoint,f.data.gnss.position-delta,AbsTol=1e-12);
+            f.data.gnss=rmfield(f.data.gnss,'headingStdRad');
+            raw=run(f);
+            testCase.verifyGreaterThan(abs(raw.heading(2)-r.heading(2)),1e-6);
+        end
         function recoveredHeadingTransportsAntennaDuringGap(testCase)
             f=offsetInput(fixture());f.cfg.initialState(7)=.1;f.data=rmfield(f.data,'lidar');
             f.data.gnss.heading(2)=NaN;r=run(f);

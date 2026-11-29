@@ -14,6 +14,14 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) independentHeadingTest
             testCase.verifyEqual(abs(p.heading(2)),pi,AbsTol=1e-12);
             testCase.verifyEqual(p.waitSeconds(2),.05,AbsTol=1e-12);
         end
+        function standardDeviationUsesTheSameValidBracketAsHeading(testCase)
+            c=mncavFullObserverConfig();h=packet([0;.1;.2],[pi-.02;-pi+.02;0]);
+            h.headingStdRad=[.2;.6;NaN];h.valid(3)=false;
+            p=localizationSupport.headingMeasurements(struct('gnssHeading',h),[0;.05;.1;.15],c);
+            testCase.verifyEqual(p.headingStdRad(1:3),[.2;.4;.6],AbsTol=1e-14);
+            testCase.verifyEqual(abs(p.heading(2)),pi,AbsTol=1e-12);
+            testCase.verifyFalse(p.valid(4));testCase.verifyTrue(isnan(p.headingStdRad(4)));
+        end
         function singleFixAppliesOnlyAtAcquisition(testCase)
             p=localizationSupport.headingMeasurements(struct('gnssHeading',packet(.1,.3)),[0;.1;.2],mncavFullObserverConfig());
             testCase.verifyEqual(p.valid,[false;true;false]);
@@ -126,7 +134,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) independentHeadingTest
             b=runFullLocalizationObserver(data,c,LateralInputs=l);
             testCase.verifyTrue(all(isnan(b.diagnostics.recoveredHeading)));
         end
-        function reliabilityMetadataCannotChangeTheState(testCase)
+        function unusedInformationMatricesDoNotChangeTheState(testCase)
             [data,c,l]=fixture();t=data.highRate.time;n=numel(t);
             c.initialState([1,7])=[.1;.1];
             data.gnss=struct('time',t,'position',[12*t,zeros(n,1)],'valid',true(n,1),'delay',0);

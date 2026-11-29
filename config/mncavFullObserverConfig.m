@@ -11,8 +11,8 @@ function cfg=mncavFullObserverConfig(options)
     cfg=struct('kind',"mncav-gaussian-feature-joint-implicit-v12",'maximumBodyYawRate',.4,'initialState',[]);
     cfg.synchronization=struct('gnssMaximumBracket',.15,'motionMaximumBracket',.025);
     receiver=jsondecode(fileread(fullfile(here,'mncavGnssHeading.json')));
-    cfg.gnss=struct('positionStdM',receiver.positionErrorScaleM,'outputPoint', ...
-        jsondecode(fileread(fullfile(here,'mncavBestposOutputPoint.json'))));
+    cfg.gnss=struct('positionStdM',receiver.positionErrorScaleM,'headingErrorScaleRad',receiver.headingErrorScaleRad, ...
+        'outputPoint',jsondecode(fileread(fullfile(here,'mncavBestposOutputPoint.json'))));
     cfg.iss=struct('maximumSpeed',15,'maximumAcceleration',2, ...
         'minimumPositionStrength',.25,'minimumHeadingStrength',.97);
     z=struct('theta',options.Theta,'lambda',.05,'margin',1e-7,'solver',"sedumi");
