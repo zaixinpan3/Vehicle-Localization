@@ -32,6 +32,16 @@ classdef curbSurfaceGeometryTest < matlab.unittest.TestCase
             testCase.verifyEqual(m.count,g.moments.count);
             testCase.verifyEqual(m.covariance,g.moments.covariance,AbsTol=0);
         end
+        function measuredFaceExcludesBothAdjacentSurfaces(testCase)
+            [g,c]=fixture(.16,.6);
+            xyz=c.groundPoints;
+            [~,~,selected]=estimateCurbBoundaryGeometry(g,c,eye(3),[0 0 0]);
+            aboveRoad=xyz(:,3)-(-2+.02*xyz(:,1)-.1*xyz(:,2));
+            middle=abs(xyz(:,2)-.18)<1e-6 & aboveRoad>.04 & aboveRoad<.12;
+            testCase.verifyTrue(any(selected & middle));
+            testCase.verifyFalse(any(selected & abs(xyz(:,2)-.18)>.065));
+            testCase.verifyFalse(any(selected & ~g.curbCellMask(c.publicCells)));
+        end
         function slopedPlaneDoesNotCreateAnEdge(testCase)
             [g,c]=fixture(0,0);
             [m,d]=estimateCurbBoundaryGeometry(g,c,eye(3),[0 0 0]);
@@ -79,5 +89,6 @@ function [ground,context,ids]=fixture(height,slopeChange)
     xyz=[x(:),y(:),z(:);fx(:),fy(:),fz(:)];origin=[-2.4 -1.2];spacing=[.6 .6];dims=[5 8];
     bins=floor((xyz(:,1:2)-origin)./spacing)+1;valid=all(bins>=1,2)&bins(:,1)<=dims(2)&bins(:,2)<=dims(1);xyz=xyz(valid,:);bins=bins(valid,:);
     cells=sub2ind(dims,bins(:,2),bins(:,1));moments=aggregatePlanarCellMoments(xyz,cells,prod(dims));ids=sub2ind(dims,3*ones(4,1),(3:6).');mask=false(dims);mask(ids)=true;
-    ground=struct('moments',moments,'curbCellMask',mask,'cellMapSize',dims,'cellOrigin',origin,'cellSize',spacing);context=struct('groundPoints',xyz);
+    ground=struct('moments',moments,'curbCellMask',mask,'cellMapSize',dims,'cellOrigin',origin,'cellSize',spacing);context=struct('groundPoints',xyz, ...
+        'groundCellLinIdx',sub2ind(fliplr(dims),bins(:,1),bins(:,2)),'publicCells',cells);
 end

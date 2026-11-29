@@ -1,9 +1,9 @@
 function perception = perceiveFrame(frame, cfg)
 % perceiveFrame: Shared pillar analysis for online localization and mapping.
 % coarseProbabilityCloud (default) returns semantic pillar candidates and
-% planar Gaussian components, without point feature labeling. The optional
-% curb boundary model replaces biased full-pillar centers for matching;
-% diagnostics retain the original empirical whole-pillar statistics.
+% planar Gaussian components. Mississippi measures curb components from
+% observed face returns. Its diagnostics expose their original indices
+% alongside the candidate pillars and their unrefined statistics.
 % Downtown coarse candidates depend only on whole-pillar distribution
 % statistics. Point and neighborhood validation runs only in offline mode
 % within those immutable candidates. Output moments retain whole pillars.
@@ -64,9 +64,21 @@ function perception = perceiveFrame(frame, cfg)
     geometryGround=ground;boundaryDetails=table();
     useBoundary=mode=="coarseProbabilityCloud" && any(featureNames=="curb") && ...
         isfield(cfg,'curbBoundary') && cfg.curbBoundary.enabled;
+    useFaceReturns=useBoundary && isfield(cfg.curbBoundary,'useFaceReturns') && cfg.curbBoundary.useFaceReturns;
     if useBoundary
-        [geometryGround.moments,boundaryDetails]=estimateCurbBoundaryGeometry(ground,groundContext, ...
-            coarseCfg.projectionRotation,coarseCfg.projectionTranslation,cfg.curbBoundary);
+        if useFaceReturns
+            [~,boundaryDetails,face]=estimateCurbBoundaryGeometry(ground,groundContext, ...
+                coarseCfg.projectionRotation,coarseCfg.projectionTranslation,cfg.curbBoundary);
+            [col,row]=ind2sub(fliplr(ground.cellMapSize),groundContext.groundCellLinIdx(face));
+            cells=sub2ind(ground.cellMapSize,row,col);
+            geometryGround.moments=aggregatePlanarCellMoments(groundContext.groundPoints(face,:), ...
+                cells,numel(ground.curbCellMask),coarseCfg.projectionRotation,coarseCfg.projectionTranslation,useNative);
+            geometryGround.stats.countMap=reshape(geometryGround.moments.count,ground.cellMapSize);
+            geometryGround.curbCellMask=geometryGround.stats.countMap>0;
+        else
+            [geometryGround.moments,boundaryDetails]=estimateCurbBoundaryGeometry(ground,groundContext, ...
+                coarseCfg.projectionRotation,coarseCfg.projectionTranslation,cfg.curbBoundary);
+        end
     end
     probabilityCloud = buildCoarseSemanticProbabilityCloud(geometryGround, offGround, coarseCfg);
     if useBoundary
@@ -83,6 +95,9 @@ function perception = perceiveFrame(frame, cfg)
         perception.diagnostics = struct("ground", ground, "offGround", offGround, "pillars", voxelGrid.statistics, ...
             "groundPointContext",groundContext,"offGroundPointContext",offGroundVoxelGrid);
         if useBoundary,perception.diagnostics.curbBoundaryFit=boundaryDetails;end
+        if useFaceReturns
+            perception.diagnostics.curbPointIndices=groundContext.groundOriginalPointIdx(face);
+        end
     end
     if mode == "offline"
         context = struct("voxelGrid", voxelGrid, "groundContext", groundContext, ...

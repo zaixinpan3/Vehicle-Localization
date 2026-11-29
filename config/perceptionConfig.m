@@ -6,6 +6,7 @@ function cfg = perceptionConfig(dataset, executionMode)
 % by mapping from 0.3 m pillars. Every pillar-stage parameter is derived for the
 % selected lattice, so change the mode here rather than after construction.
 % cfg.featureNames selects the semantic channels for this invocation.
+% Mississippi uses observed curb-face returns for online curb components.
 % Mississippi defaults to every channel except facade; Downtown selects all.
 % Downtown uses the joint reviewV12 curb, wall, pole and sign support rules,
 % with no external-project or recorded-label runtime dependency.
@@ -77,5 +78,6 @@ function cfg = perceptionConfig(dataset, executionMode)
     end
     cfg.curbBoundary=curbBoundaryGeometryConfig();
     cfg.curbBoundary.enabled=dataset~="downtown" && cfg.executionMode=="coarseProbabilityCloud";
+    cfg.curbBoundary.useFaceReturns = ismember(dataset,["mississippi","missisipi"]);
     if dataset == "carla", cfg = carlaPerceptionProfile(cfg); end
 end
