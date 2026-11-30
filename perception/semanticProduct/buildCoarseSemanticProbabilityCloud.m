@@ -127,8 +127,8 @@ function observations = selectSemanticObservations(semanticName, coarseGround, c
         case {"pole", "facade", "trafficsign"}
             name = string(semanticName);
             maps = coarseOffGround.columnMaps;
-            if semanticName == "trafficSign" && isfield(maps,"trafficSignMoments")
-                maps.moments = maps.trafficSignMoments;
+            if isfield(maps,name+"Moments")
+                maps.moments = maps.(name+"Moments");
                 maps.pillarCounts = reshape(maps.moments.count,maps.mapSize);
             end
             observations = selectOffGroundColumns( ...

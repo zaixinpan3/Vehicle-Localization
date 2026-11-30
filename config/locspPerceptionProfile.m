@@ -15,11 +15,6 @@ function cfg = locspPerceptionProfile(executionMode)
         'threshold', {0.10^2,0.09^2,sind(15),0.40^2});
     inherited=cfg.downtownCandidates.precisionFilter.rules.facade;
     cfg.downtownCandidates.precisionFilter.rules.facade=struct('anyOf',{{inherited,verticalPlane}});
-    % Away from a confirmed panel, the neighboring returns must also be
-    % narrow across the wall over a 15-by-15 pillar neighborhood.
-    cfg.downtownCandidates.precisionFilter.rules.unattachedFacade=struct( ...
-        'feature','population_r7_horizontalMinorVariance','operator','<=', ...
-        'threshold',cfg.voxel.voxelSize(1)^2);
     % Pooled XY moments retain a slender shaft split by a pillar boundary.
     shaftRadius=cfg.voxel.voxelSize(1)/2;
     dense=cfg.downtownStructure.denseRecovery;

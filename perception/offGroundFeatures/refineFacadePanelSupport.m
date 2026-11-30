@@ -16,7 +16,7 @@ function selected = refineFacadePanelSupport(grid, seeds, selected, panel, seedF
     centers=sums./count;
     indices=unique(group(eligible));
     tree=KDTreeSearcher(xyz);
-    selected=confirmPanelReturns(xyz,group,centers,selected,panel,seedFit,spacing);
+    selected=confirmPanelReturns(xyz,group,centers,selected,panel,seedFit,spacing,tree);
     planar=false(n,1);
     normals=zeros(n,3);offset=zeros(n,1);
     for start=1:256:numel(indices)
@@ -59,20 +59,21 @@ function selected = refineFacadePanelSupport(grid, seeds, selected, panel, seedF
     end
 end
 
-function kept = confirmPanelReturns(xyz,group,centers,proposed,panel,seedFit,spacing)
+function kept = confirmPanelReturns(xyz,group,centers,proposed,panel,seedFit,spacing,tree)
 % A continued XY column can contain several surfaces. Fit near each
-% occupied 3D cell and publish only returns on a supported wall patch.
+% occupied 3D cell. A majority of the full nonground neighborhood must
+% agree with the plane, including returns outside the proposal.
     kept=false(size(proposed));
-    rows=find(proposed);
-    if numel(rows)<seedFit.minimumPoints,return;end
-    wallTree=KDTreeSearcher(xyz(rows,:));
-    occupied=unique(group(rows));
+    if nnz(proposed)<seedFit.minimumPoints,return;end
+    occupied=unique(group(proposed));
     tolerance=panel.maxPointDistanceMeters;
+    support=cell(numel(occupied),1);
     for start=1:256:numel(occupied)
         cells=occupied(start:min(start+255,end));
-        neighbors=rangesearch(wallTree,centers(cells,:),seedFit.supportRadiusMeters,'SortIndices',false);
+        neighbors=rangesearch(tree,centers(cells,:),panel.minAnchorWidthMeters,'SortIndices',false);
         for j=1:numel(cells)
-            members=rows(neighbors{j});
+            raw=neighbors{j};
+            members=raw(proposed(raw));
             if numel(members)<seedFit.minimumPoints,continue;end
             wall=xyz(members,:);
             xy=wall(:,1:2);
@@ -86,21 +87,27 @@ function kept = confirmPanelReturns(xyz,group,centers,proposed,panel,seedFit,spa
             [basis,variance]=eig(cov(core,1),'vector');
             [variance,order]=sort(variance);
             normal=basis(:,order(1));
-            if variance(2)>=tolerance^2 && ...
+            if variance(2)>=(2*tolerance)^2 && ...
                     abs(normal(3))<=sind(seedFit.maximumNormalAngleDegrees)
-                residual=abs((wall-mean(core,1))*normal);
-                kept(members(residual<=tolerance))=true;
+                k=cells(j);
+                anchor=mean(core,1);
+                rawDistance=abs((xyz(raw,:)-anchor)*normal);
+                if nnz(rawDistance<=tolerance)<=numel(raw)/2,continue;end
+                if abs((centers(k,:)-anchor)*normal)>tolerance,continue;end
+                points=raw(rawDistance<=tolerance);
+                support{start+j-1}=points(:);
             end
         end
     end
-    % Extent belongs to the connected surface, including at sparsely sampled
-    % wall edges where one fit may cover only a few scan rings.
-    if ~any(kept),return;end
-    [occupied,~,membership]=unique(group(kept));
-    patchCenters=centers(occupied,:);
-    labels=pcsegdist(pointCloud(patchCenters),panel.connectivityCellMeters+spacing);
-    supported=spansWall(labels,patchCenters,panel);
-    kept(kept)=supported(membership);
+    % A single accidental fit can cover a broad set of returns. The fit
+    % centers themselves must trace a connected surface before publication.
+    valid=~cellfun(@isempty,support);
+    if ~any(valid),return;end
+    sites=centers(occupied(valid),:);
+    support=support(valid);
+    labels=pcsegdist(pointCloud(sites),panel.connectivityCellMeters+spacing);
+    supported=spansWall(labels,sites,panel);
+    kept(vertcat(support{supported}))=true;
 end
 
 function supported = spansWall(labels,centers,panel)

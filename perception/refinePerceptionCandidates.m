@@ -63,15 +63,13 @@ function fine = refinePerceptionCandidates(frame, candidates, context, cfg)
                 candidates.pillarIndices{k} = unique(grid.pointPillarLinIdx(candidateMembers));
             case "facade"
                 if isfield(context,'facadeSurface')
-                    surface = context.facadeSurface;
-                    pointIdx = surface.pointIndices(surface.candidateMask);
-                    accepted = surface.pointLineIds(surface.candidateMask)>0;
                     if isfield(context.offGround,'facadePanelPointIndices')
-                        % Fit with the full proposal context, then publish
-                        % inliers only in the supported facade envelope.
-                        inliers=intersect(pointIdx(accepted),coarsePointIdx);
-                        pointIdx=union(inliers,double(context.offGround.facadePanelPointIndices));
+                        pointIdx=double(context.offGround.facadePanelPointIndices);
                         accepted=true(size(pointIdx));
+                    else
+                        surface = context.facadeSurface;
+                        pointIdx = surface.pointIndices(surface.candidateMask);
+                        accepted = surface.pointLineIds(surface.candidateMask)>0;
                     end
                     members = ismember(grid.pointIndices,pointIdx);
                     candidates.pillarIndices{k} = unique(grid.pointPillarLinIdx(members));

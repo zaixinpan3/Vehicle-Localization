@@ -66,14 +66,11 @@ function perception = perceiveFrame(frame, cfg)
         panelMembers=refineFacadePanelSupport(offGroundVoxelGrid,offGround.facadeSeedCells, ...
             panelMembers,cfg.facadePanel,cfg.facadeSurface.seed);
         cells=offGroundVoxelGrid.pointPillarLinIdx(panelMembers);
-        panelCells=false(size(offGround.facadeSeedCells));
-        panelCells(cells)=true;
-        if isfield(offGround,'independentFacadeCells')
-            touchingPanel=imdilate(panelCells,true(3));
-            offGround.facadeCellMask=offGround.independentFacadeCells | ...
-                (offGround.facadeSeedCells & touchingPanel);
-        end
-        offGround.facadeCellMask=offGround.facadeCellMask | panelCells;
+        offGround.facadeCellMask=false(size(offGround.facadeSeedCells));
+        offGround.facadeCellMask(cells)=true;
+        offGround.columnMaps.facadeMoments=aggregatePlanarCellMoments( ...
+            offGroundVoxelGrid.points(panelMembers,:),cells,numel(offGround.facadeCellMask), ...
+            coarseCfg.projectionRotation,coarseCfg.projectionTranslation,useNative);
         offGround.facadeProbability(~offGround.facadeCellMask)=0;
         offGround.facade.lineMap(~offGround.facadeCellMask)=0;
         offGround.facadeProbability(cells)=max(.5,offGround.facadeProbability(cells));

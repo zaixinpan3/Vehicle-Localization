@@ -23,12 +23,6 @@ function [ground,offGround]=applyDowntownPrecisionRules(ground,offGround,names,r
         mask=false(size(branch.(name+'CellMask')));mask(ids(accepted))=true;
         branch.(name+'CellMask')=branch.(name+'CellMask') & mask;
         branch.(name+'Probability')(~branch.(name+'CellMask'))=0;
-        if name=="facade" && isfield(rules,'unattachedFacade')
-            keep=evaluatePillarDistributionRules(x,columns,rules.unattachedFacade);
-            independent=false(size(mask));
-            independent(ids(keep))=true;
-            branch.independentFacadeCells=branch.facadeCellMask & independent;
-        end
         if name=="curb",ground=branch;else,offGround=branch;end
     end
 end
