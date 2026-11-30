@@ -76,6 +76,14 @@ function result = detectDowntownStructures(pillars,fullPillars,groundMask,zRefer
         nativeMask,detail,cfg.denseRecovery);
     labels(recovery.pointMask)=max(components,[],'all')+recovery.pointComponentIds(recovery.pointMask);
     selected=selected | recovery.pointMask;
+    splitEvaluated=false(size(ids));
+    if isfield(cfg,'splitShaftRadiusMeters')
+        [splitLabels,splitEvaluated]=recoverSplitShafts(xyz,ids,eligible,facadeSupportIds, ...
+            supportMask,candidateMasks.pole,selected,maps,samples,zReference,cfg);
+        added=splitLabels>0;
+        labels(added)=max([0;labels])+splitLabels(added);
+        selected=selected | added;
+    end
     [keep,contextMetrics]=validateDowntownPoleContext(xyz(selected,:),original(selected), ...
         labels(selected),double(fullPillars.points),double(fullPillars.pointIndices),cfg.context);
     selectedIds=find(selected); selected(selectedIds(~keep))=false;
@@ -83,7 +91,7 @@ function result = detectDowntownStructures(pillars,fullPillars,groundMask,zRefer
     assert(all(candidateMasks.pole(ids(selected))), ...
         'perception:FineOutsideCoarseCandidate','Fine pole labels must stay inside coarse candidates.');
     evaluationMask=rawMask | (supportMask & imdilate(rawMask,ones(2*cfg.denseRecovery.supportRadiusCells+1)));
-    evaluated=(evaluationMask(ids) & eligible) | recovery.pointMask;
+    evaluated=(evaluationMask(ids) & eligible) | recovery.pointMask | splitEvaluated;
     result.pole=makeDecision(original,ids,evaluated,selected,dims);
     result.pole.pointShapeValidation=shapeMetrics;
     result.pole.contextValidation=contextMetrics;
@@ -91,6 +99,36 @@ function result = detectDowntownStructures(pillars,fullPillars,groundMask,zRefer
     result.pole.rawMask=rawMask;
     result.pole.supportMask=supportMask;
     result.pole.nativeMask=nativeMask;
+end
+
+function [labels,evaluated]=recoverSplitShafts(xyz,ids,eligible,facadeIds,support,coarse,selected,maps,samples,zReference,cfg)
+% A narrow shaft at a grid corner can contribute only a minority of the
+% layer returns to either seed column. Check the combined footprint first,
+% then verify the measured central shaft with the usual 3-D shape tests.
+    labels=zeros(size(ids));
+    evaluated=false(size(ids));
+    joint=support & coarse;
+    qualified=validateSliceSupport(joint,maps,samples,zReference,cfg);
+    groups=bwconncomp(joint,8);
+    for k=1:groups.NumObjects
+        cells=groups.PixelIdxList{k};
+        [row,col]=ind2sub(size(joint),cells);
+        if numel(cells)<2 || max(max(row)-min(row),max(col)-min(col))+1>cfg.candidate.poleMaxFootprintSpanCells
+            continue
+        end
+        members=find(ismember(ids,cells));
+        if any(selected(members) | ~eligible(members) | facadeIds(members)>0)
+            continue
+        end
+        members=members(qualified(ids(members)));
+        if isempty(members),continue;end
+        evaluated(members)=true;
+        center=median(xyz(members,1:2),1);
+        shaft=members(vecnorm(xyz(members,1:2)-center,2,2)<=cfg.splitShaftRadiusMeters);
+        if numel(shaft)<cfg.pointShape.minPoints,continue;end
+        [accepted,~]=validateDowntownPoleShape(xyz(shaft,:),ones(numel(shaft),1),cfg.pointShape);
+        labels(shaft(accepted))=k;
+    end
 end
 
 function decision=makeDecision(original,ids,evaluated,accepted,dims)

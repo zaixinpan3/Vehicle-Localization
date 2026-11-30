@@ -13,6 +13,16 @@ function cfg = locspPerceptionProfile(executionMode)
         'threshold', {0.10^2,0.09^2,sind(15),0.40^2});
     inherited=cfg.downtownCandidates.precisionFilter.rules.facade;
     cfg.downtownCandidates.precisionFilter.rules.facade=struct('anyOf',{{inherited,verticalPlane}});
+    % Pooled XY moments retain a slender shaft split by a pillar boundary.
+    shaftRadius=cfg.voxel.voxelSize(1)/2;
+    dense=cfg.downtownStructure.denseRecovery;
+    shaft = struct('feature',{'population_r1_count','population_r1_verticalVariance', ...
+        'population_r1_horizontalVariance','height','whole_r1_principalVerticalComponent'}, ...
+        'operator',{'>=','>=','<=','>=','>='}, ...
+        'threshold',{dense.minPoints,0.50^2,shaftRadius^2,0.50,cosd(dense.maxAxisTiltDegrees)});
+    inherited=cfg.downtownCandidates.precisionFilter.rules.pole;
+    cfg.downtownCandidates.precisionFilter.rules.pole=struct('anyOf',{{inherited,shaft}});
+    cfg.downtownStructure.splitShaftRadiusMeters=shaftRadius;
     cfg.facadePanel=cfg.facadeSurface.completion;
     cfg.groundSegmentation.slopeGridPriorHeight = values.groundHeightM;
     cfg.groundSegmentation.groundSeedMaxZ = values.groundHeightM;
