@@ -23,6 +23,11 @@ function [ground,offGround]=applyDowntownPrecisionRules(ground,offGround,names,r
         mask=false(size(branch.(name+'CellMask')));mask(ids(accepted))=true;
         branch.(name+'CellMask')=branch.(name+'CellMask') & mask;
         branch.(name+'Probability')(~branch.(name+'CellMask'))=0;
+        if name=="pole" && isfield(rules,'shaftSeed')
+            seeds=false(size(mask));
+            seeds(ids(evaluatePillarDistributionRules(x,columns,rules.shaftSeed)))=true;
+            branch.shaftSeeds=seeds & branch.precisionContext.pole;
+        end
         if name=="curb",ground=branch;else,offGround=branch;end
     end
 end

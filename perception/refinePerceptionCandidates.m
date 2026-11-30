@@ -91,6 +91,10 @@ function fine = refinePerceptionCandidates(frame, candidates, context, cfg)
                     detail = context.downtownStructure.pole;
                     pointIdx = double(detail.pointIndices(detail.candidateMask));
                     accepted = detail.acceptedMask(detail.candidateMask);
+                    if isfield(context.offGround,'shaftPointIndices')
+                        pointIdx=union(pointIdx(accepted),double(context.offGround.shaftPointIndices));
+                        accepted=true(size(pointIdx));
+                    end
                     candidates.pillarIndices{k} = unique(grid.pointPillarLinIdx(ismember(grid.pointIndices,pointIdx)));
                 else
                 base=true(numel(pointIdx),1);

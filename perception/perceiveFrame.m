@@ -79,6 +79,25 @@ function perception = perceiveFrame(frame, cfg)
         offGround.facade.pillarLinIdx=find(offGround.facadeCellMask);
         offGround.facade.pillarLineIdx=double(offGround.facade.lineMap(offGround.facade.pillarLinIdx));
     end
+    if isfield(offGround,'shaftSeeds')
+        shafts=exposedPoleShafts(offGroundVoxelGrid,offGround.shaftSeeds,cfg.downtownStructure);
+        pillarIds=offGroundVoxelGrid.pointPillarLinIdx;
+        cells=pillarIds(shafts);
+        if any(shafts)
+            % Confirmed shafts contribute only their measured inliers to the
+            % online Gaussian. Other pole cells retain whole-pillar support.
+            whole=offGround.poleCellMask;
+            whole(cells)=false;
+            members=shafts | whole(pillarIds);
+            offGround.columnMaps.poleMoments=aggregatePlanarCellMoments( ...
+                offGroundVoxelGrid.points(members,:),pillarIds(members),numel(whole), ...
+                coarseCfg.projectionRotation,coarseCfg.projectionTranslation,useNative);
+        end
+        offGround.poleCellMask(cells)=true;
+        offGround.poleProbability(cells)=max(.5,offGround.poleProbability(cells));
+        offGround.candidates.candidateMask=offGround.poleCellMask;
+        offGround.shaftPointIndices=offGroundVoxelGrid.pointIndices(shafts);
+    end
     candidates = buildPerceptionCandidates(voxelGrid, ground, offGround, coarseCfg.semanticNames);
     geometryGround=ground;boundaryDetails=table();
     useBoundary=mode=="coarseProbabilityCloud" && any(featureNames=="curb") && ...
