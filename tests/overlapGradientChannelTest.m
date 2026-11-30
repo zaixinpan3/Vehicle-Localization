@@ -1,5 +1,5 @@
 classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannelTest < matlab.unittest.TestCase
-% overlapGradientChannelTest Bidirectional same-class feature feedback.
+% overlapGradientChannelTest Scan-to-map same-class feature feedback.
     methods (TestClassSetup)
         function paths(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
@@ -7,7 +7,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
         end
     end
     methods (Test)
-        function bidirectionalScoreMatchesIndependentPairSum(testCase)
+        function scanToMapScoreMatchesIndependentPairSum(testCase)
             [map,scan,truth]=scene();
             map.components=selectComponents(map.components,1:3);
             scan.components=selectComponents(scan.components,[1,3]);
@@ -15,7 +15,10 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             pose=truth(:)+[.15;-.1;.025];cfg=overlapGradientConfig();
             calc=@(z) pairScore(map.components,scan.components,z,1/(pi*cfg.localMapRadius^2));
             m=localizationSupport.evaluateOverlapGradient(map,scan,pose,cfg);
-            testCase.verifyEqual(m.logEvidence,calc(pose),AbsTol=1e-12);
+            [score,precision,support]=pairScore(map.components,scan.components,pose,1/(pi*cfg.localMapRadius^2));
+            testCase.verifyEqual(m.logEvidence,score,AbsTol=1e-12);
+            testCase.verifyEqual(m.gram,precision,AbsTol=1e-10);
+            testCase.verifyEqual(m.similarity,support,AbsTol=1e-12);
             for k=1:3
                 e=zeros(3,1);e(k)=3e-6;
                 testCase.verifyEqual(m.gradient(k),-(calc(pose+e)-calc(pose-e))/(2*e(k)),AbsTol=1e-7);
@@ -69,12 +72,20 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             testCase.verifyEqual(registration.gradient,[0;0;shapeYaw],AbsTol=1e-14);
             testCase.verifyEqual(registration.pairPrecision,blkdiag(scatter\eye(2),0),AbsTol=1e-14);
         end
-        function exactAlignmentIsStationary(testCase)
-            [map,source,truth]=scene();
-            m=localizationSupport.evaluateOverlapGradient(map,source,truth(:));
-            testCase.verifyLessThan(norm(m.gradient),1e-9);
-            testCase.verifyGreaterThan(min(eig(m.gram)),0);
-            testCase.verifyGreaterThan(m.similarity,0);
+        function alignedMixtureCanHaveAResidualGradient(testCase)
+            [map,scan]=centeredEllipse();
+            c=scan.components;
+            c.mean=[0,0;2,0];
+            c.covariance=repmat(c.covariance,1,1,2);
+            c.semanticName=repmat(c.semanticName,2,1);
+            c.mixtureWeight=[0.8;0.2];c.repeatability=ones(2,1);c.numComponents=2;
+            map.components=c;scan.components=c;
+            cfg=overlapGradientConfig();rho=1/(pi*cfg.localMapRadius^2);
+            m=localizationSupport.evaluateOverlapGradient(map,scan,zeros(3,1),cfg);
+            step=[1e-5;0;0];
+            derivative=(pairScore(c,c,step,rho)-pairScore(c,c,-step,rho))/(2*step(1));
+            testCase.verifyGreaterThan(abs(derivative),1e-4);
+            testCase.verifyEqual(m.gradient(1),-derivative,AbsTol=1e-8);
         end
         function mixtureMassScaleDoesNotChangeTheChannel(testCase)
             [map,source,truth]=scene();pose=(truth+[0.2,0.1,deg2rad(2)]).';
@@ -196,7 +207,7 @@ function [map,scan]=centeredEllipse()
     c.mean=[0,0];c.covariance=diag([4,1]);scan.components=c;map=scan;
 end
 
-function score=pairScore(map,scan,pose,rho)
+function [score,precision,support]=pairScore(map,scan,pose,rho)
     rotation=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
     pairs=zeros(map.numComponents,scan.numComponents);
     for i=1:map.numComponents
@@ -207,7 +218,19 @@ function score=pairScore(map,scan,pose,rho)
         end
     end
     a=map.mixtureWeight;b=scan.mixtureWeight;
-    score=(log1p((a.'*pairs)/rho)*b+a.'*log1p((pairs*b)/rho))/2;
+    score=log1p((a.'*pairs)/rho)*b;
+    if nargout<2,return;end
+    precision=zeros(3);
+    mass=(a.*pairs).*b.'./(rho+a.'*pairs);
+    support=sum(mass,'all');
+    for j=1:scan.numComponents
+        center=rotation*scan.mean(j,:).';
+        B=[eye(2),[-center(2);center(1)]];
+        for i=1:map.numComponents
+            scatter=map.covariance(:,:,i)+rotation*scan.covariance(:,:,j)*rotation.';
+            precision=precision+mass(i,j)*(B.'*(scatter\B));
+        end
+    end
 end
 
 function [map,source,truth]=scene()

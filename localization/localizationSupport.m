@@ -350,7 +350,7 @@ classdef localizationSupport
                 'linearOutputGain',L, ...
                 'lidarMatched',matched,'continuousCertificate',struct('design',h,'verification',v), ...
                 'nominalFusionLmiVerified',v.nominalFusionLmiVerified, ...
-                'designRoute',"Physical GNSS pose, order-normalized body outputs and bidirectional Gaussian feature score", ...
+                'designRoute',"Physical GNSS pose, order-normalized body outputs and scan-to-map Gaussian feature score", ...
                 'actualOverlapCertified',false,'sampledSystemCertified',false,'scope',v.scope);
         end
 
@@ -587,7 +587,7 @@ classdef localizationSupport
         end
 
         function packet=evaluateOverlapGradient(map,scan,pose,cfg)
-        % Bidirectional same-class score. The cost interface uses the gradient of -score.
+        % Scan-to-map same-class score. The cost interface uses the gradient of -score.
             arguments
                 map (1,1) struct
                 scan (1,1) struct
@@ -596,7 +596,7 @@ classdef localizationSupport
             end
             timer=tic;
             [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg);
-            packet=observerInternal.bidirectionalFeatureScore(fixed,moving,pose,cfg.localMapRadius);
+            packet=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius);
             packet.seconds=toc(timer);
         end
 

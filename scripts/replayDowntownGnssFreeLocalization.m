@@ -5,7 +5,7 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
 % scorer. One externally supplied reference pose initializes the first query.
 % No reference trajectory is read here, including when initializing velocity.
 % The current LiDAR channel is the
-% bidirectional Gaussian feature gradient against the same
+% scan-to-map Gaussian feature gradient against the same
 % projected map; its source horizons are the matcher's (same deskew,
 % perception, source window and odometry), built causally before the run.
     arguments

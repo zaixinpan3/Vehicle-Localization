@@ -31,7 +31,7 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % Optional LateralInputs.velocityValid gates the velocity-dependent innovations.
 % Low-speed wheel/gyro packets enter through the same motion innovations.
 % LiDAR remains available without velocity aiding, including at standstill.
-% The map score averages both directions of same-class Gaussian feature matching.
+% The map score averages scan-under-map log scores across shared semantic classes.
 % diagnostics.lidarMatched{k}.poseAscent is the positive score gradient.
 % diagnostics.poseGram is the PSD center precision used in the sampled step.
 % diagnostics.lidarIncrement is the physical state increment attributable to

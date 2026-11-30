@@ -1,5 +1,5 @@
-function packet=bidirectionalFeatureScore(fixed,moving,pose,radius)
-% Each direction scores one feature against the entire same-class mixture.
+function packet=scanToMapFeatureScore(fixed,moving,pose,radius)
+% Score each observed scan component against its same-class map mixture.
 % gradient is the derivative of the negative score at fixed prepared features.
 % gram is a PSD center-precision model for the sampled update.
     packet=struct('linearizationPose',pose,'gradient',zeros(3,1),'gram',zeros(3), ...
@@ -14,19 +14,13 @@ function packet=bidirectionalFeatureScore(fixed,moving,pose,radius)
     names=intersect(fixed.semanticName(fixed.mixtureWeight>0),moving.semanticName(moving.mixtureWeight>0));
     packet.sharedClasses=reshape(string(names),1,[]);
     R=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
-    % The chart origin is the map query position. Inversion maps its
-    % translation and heading increments by this differential.
-    inverseJacobian=-blkdiag(R.',1);
     background=1/(pi*radius^2);
     for k=1:numel(names)
         mapClass=classComponents(fixed,names(k));
         scanClass=classComponents(moving,names(k));
-        [scoreF,gF,HF,massF]=directionalEvidence(mapClass,scanClass,R,background);
-        [scoreR,gR,HR,massR]=directionalEvidence(scanClass,mapClass,R.',background);
-        ascent=(gF+inverseJacobian.'*gR)/2;
-        H=(HF+inverseJacobian.'*HR*inverseJacobian)/2;
-        c=struct('name',names(k),'logEvidence',(scoreF+scoreR)/2, ...
-            'supportFraction',(massF+massR)/2,'gradient',-ascent,'gram',H);
+        [score,ascent,precision,support]=directionalEvidence(mapClass,scanClass,R,background);
+        c=struct('name',names(k),'logEvidence',score,'supportFraction',support, ...
+            'gradient',-ascent,'gram',precision);
         packet.channels(k)=c;
         packet.gradient=packet.gradient+c.gradient/numel(names);
         packet.gram=packet.gram+c.gram/numel(names);
