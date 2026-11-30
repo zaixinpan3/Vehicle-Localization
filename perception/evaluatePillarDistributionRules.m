@@ -9,6 +9,11 @@ function accepted=evaluatePillarDistributionRules(features,names,rules)
             if iscell(rules.allOf),group=rules.allOf{k};else,group=rules.allOf(k);end
             accepted=accepted & evaluatePillarDistributionRules(features,names,group);
         end
+    elseif isstruct(rules) && isscalar(rules) && isfield(rules,'anyOf')
+        accepted=false(size(features,1),1);
+        for k=1:numel(rules.anyOf)
+            accepted=accepted | evaluatePillarDistributionRules(features,names,rules.anyOf{k});
+        end
     elseif isstruct(rules) && isscalar(rules) && isfield(rules,'alternatives')
         accepted=false(size(features,1),1);
         for alternative=reshape(rules.alternatives,1,[])

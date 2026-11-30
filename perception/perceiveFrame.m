@@ -60,6 +60,17 @@ function perception = perceiveFrame(frame, cfg)
     elseif mode=="coarseProbabilityCloud" && isfield(cfg,"semanticPrecision")
         [ground,offGround]=filterSemanticPillarCandidates(ground,offGround,featureNames,cfg.semanticPrecision,groundContext,offGroundVoxelGrid);
     end
+    if isfield(cfg,'facadePanel') && any(featureNames=="facade")
+        offGround.facadeSeedCells=offGround.facadeCellMask;
+        panelMembers=continueFacadePanels(offGroundVoxelGrid,offGround.facadeSeedCells,cfg.facadePanel);
+        cells=offGroundVoxelGrid.pointPillarLinIdx(panelMembers);
+        offGround.facadeCellMask(cells)=true;
+        offGround.facadeProbability(cells)=max(.5,offGround.facadeProbability(cells));
+        offGround.facadePanelPointIndices=offGroundVoxelGrid.pointIndices(panelMembers);
+        offGround.facade.mask=offGround.facadeCellMask;
+        offGround.facade.pillarLinIdx=find(offGround.facadeCellMask);
+        offGround.facade.pillarLineIdx=double(offGround.facade.lineMap(offGround.facade.pillarLinIdx));
+    end
     candidates = buildPerceptionCandidates(voxelGrid, ground, offGround, coarseCfg.semanticNames);
     geometryGround=ground;boundaryDetails=table();
     useBoundary=mode=="coarseProbabilityCloud" && any(featureNames=="curb") && ...

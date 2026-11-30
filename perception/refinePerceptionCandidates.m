@@ -66,6 +66,10 @@ function fine = refinePerceptionCandidates(frame, candidates, context, cfg)
                     surface = context.facadeSurface;
                     pointIdx = surface.pointIndices(surface.candidateMask);
                     accepted = surface.pointLineIds(surface.candidateMask)>0;
+                    if isfield(context.offGround,'facadePanelPointIndices')
+                        pointIdx=union(pointIdx(accepted),double(context.offGround.facadePanelPointIndices));
+                        accepted=true(size(pointIdx));
+                    end
                     members = ismember(grid.pointIndices,pointIdx);
                     candidates.pillarIndices{k} = unique(grid.pointPillarLinIdx(members));
                 else
@@ -122,6 +126,9 @@ function fine = refinePerceptionCandidates(frame, candidates, context, cfg)
         if name=="curb", decisions.curb.geometry=curbDetail; end
         if name=="facade" && isfield(context,'facadeSurface')
             decisions.facade.planeValidation = context.facadeSurface.planeValidation;
+            if isfield(context.offGround,'facadePanelPointIndices')
+                decisions.facade.panelPointIndices=context.offGround.facadePanelPointIndices;
+            end
         end
         if ismember(name,["pole","trafficSign"]) && isfield(context,'downtownStructure')
             decisions.(name).support = context.downtownStructure.(name);
@@ -160,6 +167,9 @@ function context=prepareDowntownRefinement(context,cfg,candidates,groundPoint)
         if any(names=="facade")
             g=off.pillarGeometry;
             envelope=candidateEnvelope(candidates,"facade",g.origin,g.cellSize,g.mapSize);
+        end
+        if isfield(context.offGround,'facadeSeedCells')
+            envelope=context.offGround.facadeSeedCells;
         end
         support=envelope;
         if isfield(context.offGround,'precisionContext') && isfield(context.offGround.precisionContext,'facade')
