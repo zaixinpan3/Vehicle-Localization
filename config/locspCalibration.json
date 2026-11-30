@@ -1,0 +1,52 @@
+{
+  "calibrationRoute": "CR1",
+  "roadPatches": 101,
+  "turningSamples": 11516,
+  "groundHeightM": 0.055,
+  "roadSlope": [
+    -0.011716720253945876,
+    0.0033344975202457133
+  ],
+  "roadResidualMadM": 0.004066483095556489,
+  "curbStepMinM": 0.053,
+  "signedSteeringRatio": 16.12,
+  "steeringRatioQuartiles": [
+    15.324570931097432,
+    16.741335473542115
+  ],
+  "positionStdM": 0.399,
+  "hesaiDriverToMount": [
+    [
+      0,
+      -1,
+      0
+    ],
+    [
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      1
+    ]
+  ],
+  "velodyneDriverToMount": [
+    [
+      -1,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      1,
+      0
+    ]
+  ]
+}

@@ -20,8 +20,12 @@ function cfg = perceptionConfig(dataset, executionMode)
     if nargin < 1 || isempty(dataset), dataset = "Mississippi"; end
     if nargin < 2 || isempty(executionMode), executionMode = "coarseProbabilityCloud"; end
     dataset = lower(string(dataset));
-    assert(isscalar(dataset) && any(dataset == ["mississippi", "missisipi", "downtown", "carla", "kitti", "nuscenes"]), ...
+    assert(isscalar(dataset) && any(dataset == ["mississippi", "missisipi", "downtown", "carla", "kitti", "nuscenes", "locsp"]), ...
         "Unknown perception dataset profile.");
+    if dataset == "locsp"
+        cfg = locspPerceptionProfile(executionMode);
+        return
+    end
     if any(dataset == ["kitti","nuscenes"])
         cfg = perceptionConfig("Downtown", executionMode);
         cfg.featureNames = ["curb","pole","facade"];

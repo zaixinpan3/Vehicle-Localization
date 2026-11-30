@@ -15,6 +15,7 @@ function rootDir = setupVehicleLocalization()
     addpath(fullfile(rootDir, "scripts"));
     addpath(fullfile(rootDir, "scripts", "kitti"));
     addpath(fullfile(rootDir, "scripts", "nuscenes"));
+    addpath(fullfile(rootDir, "scripts", "locsp"));
     addpath(fullfile(rootDir, "config"));
     addpath(fullfile(rootDir, "perception"));
     addpath(fullfile(rootDir, "perception", "groundSegmentation"));
