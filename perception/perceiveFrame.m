@@ -63,6 +63,8 @@ function perception = perceiveFrame(frame, cfg)
     if isfield(cfg,'facadePanel') && any(featureNames=="facade")
         offGround.facadeSeedCells=offGround.facadeCellMask;
         panelMembers=continueFacadePanels(offGroundVoxelGrid,offGround.facadeSeedCells,cfg.facadePanel);
+        panelMembers=refineFacadePanelSupport(offGroundVoxelGrid,offGround.facadeSeedCells, ...
+            panelMembers,cfg.facadePanel,cfg.facadeSurface.seed);
         cells=offGroundVoxelGrid.pointPillarLinIdx(panelMembers);
         panelCells=false(size(offGround.facadeSeedCells));
         panelCells(cells)=true;

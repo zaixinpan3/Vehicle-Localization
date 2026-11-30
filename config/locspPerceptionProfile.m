@@ -3,6 +3,8 @@ function cfg = locspPerceptionProfile(executionMode)
     cfg = perceptionConfig("Downtown", executionMode);
     values = jsondecode(fileread(fullfile(fileparts(mfilename("fullpath")), "locspCalibration.json")));
     cfg.frameCalibration = lidarFrameCalibrationConfig();
+    % LOCSP preprocessing already crops the vehicle footprint in base-link axes.
+    cfg.voxel.exclusionHalfSize = 0;
     cfg.featureNames = ["curb","pole","facade"];
     % Admit an additional facade morphology from locally vertical
     % planar neighborhoods. Variance limits are in square meters.
