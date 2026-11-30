@@ -1,4 +1,4 @@
-function packet=scanToMapFeatureScore(fixed,moving,pose)
+function packet=scanToMapFeatureScore(fixed,moving,pose,radius)
 % Score each observed scan component against its same-class map mixture.
 % gradient is the derivative of the negative score at fixed prepared features.
 % gram is a PSD center-precision model for the sampled update.
@@ -14,11 +14,12 @@ function packet=scanToMapFeatureScore(fixed,moving,pose)
     names=intersect(fixed.semanticName(fixed.mixtureWeight>0),moving.semanticName(moving.mixtureWeight>0));
     packet.sharedClasses=reshape(string(names),1,[]);
     R=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
+    background=1/(pi*radius^2);
     for k=1:numel(names)
         mapClass=classComponents(fixed,names(k));
         scanClass=classComponents(moving,names(k));
-        [scanWeights,selfDensity]=selfSupportWeights(scanClass);
-        [score,ascent,precision,support]=directionalEvidence(mapClass,scanClass,R,selfDensity,scanWeights);
+        scanWeights=selfSupportWeights(scanClass,background);
+        [score,ascent,precision,support]=directionalEvidence(mapClass,scanClass,R,background,scanWeights);
         c=struct('name',names(k),'logEvidence',score,'supportFraction',support, ...
             'gradient',-ascent,'gram',precision);
         packet.channels(k)=c;
@@ -38,7 +39,7 @@ function c=classComponents(cloud,name)
     c=struct('mu',cloud.mean(use,:),'cov',cloud.covariance(:,:,use),'weight',w/sum(w));
 end
 
-function [weights,selfDensity]=selfSupportWeights(scan)
+function weights=selfSupportWeights(scan,rho)
     % Use the original class masses for all within-scan overlaps.
     count=numel(scan.weight);
     selfDensity=zeros(count,1);
@@ -48,7 +49,7 @@ function [weights,selfDensity]=selfSupportWeights(scan)
         pairs=gaussianPairs(scan,scan.mu(j,:),scan.cov(:,:,j));
         selfDensity(j)=sum(pairs,1).';
     end
-    weights=scan.weight.*selfDensity;
+    weights=scan.weight.*(rho+selfDensity);
     weights=weights/sum(weights);
 end
 
@@ -66,7 +67,7 @@ function [density,qx,qy,a,b,d,detS]=gaussianPairs(reference,center,covariance)
     density=reference.weight.*exp(-0.5*squaredDistance)./(2*pi*sqrt(detS));
 end
 
-function [score,g,H,mass]=directionalEvidence(reference,query,R,selfDensity,scanWeights)
+function [score,g,H,mass]=directionalEvidence(reference,query,R,rho,scanWeights)
     center=query.mu*R.';
     lever=[-center(:,2),center(:,1)];
     rotated=pagemtimes(pagemtimes(R,query.cov),R.');
@@ -81,8 +82,8 @@ function [score,g,H,mass]=directionalEvidence(reference,query,R,selfDensity,scan
         j=start:min(start+blockSize-1,size(query.mu,1));
         [pairDensity,qx,qy,a,b,d,detS]=gaussianPairs(reference,center(j,:),rotated(:,:,j));
         total=sum(pairDensity,1);
-        weight=pairDensity./(selfDensity(j).'+total).*scanWeights(j).';
-        score=score+log1p(total./selfDensity(j).')*scanWeights(j);
+        weight=pairDensity./(rho+total).*scanWeights(j).';
+        score=score+log1p(total/rho)*scanWeights(j);
         mass=mass+sum(weight,'all');
         lx=lever(j,1).';ly=lever(j,2).';
         da=-2*xy(j);db=xx(j)-yy(j);dd=2*xy(j);

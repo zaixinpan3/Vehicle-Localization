@@ -596,7 +596,7 @@ classdef localizationSupport
             end
             timer=tic;
             [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg);
-            packet=observerInternal.scanToMapFeatureScore(fixed,moving,pose);
+            packet=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius);
             packet.seconds=toc(timer);
         end
 
