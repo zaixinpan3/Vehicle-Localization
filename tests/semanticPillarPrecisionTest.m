@@ -6,16 +6,6 @@ classdef semanticPillarPrecisionTest < matlab.unittest.TestCase
         end
     end
     methods (Test)
-        function downtownUsesGeometricSupport(testCase)
-            online=perceptionConfig('Downtown');offline=perceptionConfig('Downtown','offline');
-            testCase.verifyFalse(online.semanticPrecision.enabled);
-            testCase.verifyFalse(offline.semanticPrecision.enabled);
-            testCase.verifyEmpty(online.semanticPrecision.classes);
-            testCase.verifyTrue(isfield(online,'facadeSurface'));
-            testCase.verifyTrue(isfield(online,'downtownCurb'));
-            testCase.verifyTrue(isfield(online,'downtownStructure'));
-            testCase.verifyTrue(perceptionConfig('Mississippi').semanticPrecision.enabled);
-        end
         function allModelSchemasHaveFiniteOperatingPoints(testCase)
             cfg=semanticPillarPrecisionConfig();
             for name=cfg.classes
@@ -25,18 +15,6 @@ classdef semanticPillarPrecisionTest < matlab.unittest.TestCase
                 testCase.verifyLessThan(model.decisionThreshold,1);
                 testCase.verifyEqual(numel(unique(string(model.featureNames))),numel(model.featureNames));
                 testCase.verifyFalse(any(ismember(string(model.featureNames),["frame","pillar","finePointCount","dataset"])));
-            end
-        end
-        function filtersOnlyPruneAndLeavePoleAndSourcePreprocessingIntact(testCase)
-            frame=recordedFrame(testCase,'downTownPointClouds.mat',375);
-            cfg=perceptionConfig('Downtown');before=cfg;before.semanticPrecision.enabled=false;
-            old=perceiveFrame(frame,before);current=perceiveFrame(frame,cfg);
-            testCase.verifyEqual(current.sourceSummary,old.sourceSummary);
-            testCase.verifyEqual(current.candidates.geometry,old.candidates.geometry);
-            for k=1:numel(current.featureNames)
-                name=current.featureNames(k);ids=current.candidates.pillarIndices{k};baseline=old.candidates.pillarIndices{k};
-                testCase.verifyTrue(all(ismember(ids,baseline)));
-                if name=="pole",testCase.verifyEqual(ids,baseline);end
             end
         end
         function standaloneChannelsRetainTheSamePrecisionDecision(testCase)

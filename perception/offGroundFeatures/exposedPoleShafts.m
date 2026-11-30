@@ -32,7 +32,7 @@ function selected=exposedPoleShafts(grid,seeds,cfg)
             levels=first(j):last(j);
             if sum(count(levels))<cfg.denseRecovery.minObjectToContextPointRatio*sum(total(levels)),continue;end
             rows=around(core & bin>=first(j) & bin<=last(j));
-            if numel(rows)<cfg.denseRecovery.minPoints || ...
+            if numel(rows)<cfg.exposedShaftMinimumPoints || ...
                     max(xyz(rows,3))-min(xyz(rows,3))<shape.minHeightMeters,continue;end
             label=ones(numel(rows),1);
             keep=validateDowntownPoleShape(xyz(rows,:),label,shape);

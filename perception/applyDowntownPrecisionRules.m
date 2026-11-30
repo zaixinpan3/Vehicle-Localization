@@ -2,8 +2,7 @@ function [ground,offGround]=applyDowntownPrecisionRules(ground,offGround,names,r
 % applyDowntownPrecisionRules: Reject uncertain whole-pillar candidates.
 % Rules consume aggregate distribution descriptors and statistical raster
 % context only. Morphology alternatives retain different distributions.
-% Point labels and point validators
-% are unavailable here; all surviving Gaussian moments remain whole-pillar.
+% Shaft seeds also retain their pre-filter envelope for point validation.
     structuralFeatures=[];structuralNames=strings(1,0);structuralIds=[];
     for name=string(names(:)).'
         if ~isfield(rules,name),continue;end

@@ -26,7 +26,7 @@ classdef coarseSemanticProbabilityCloudTest < matlab.unittest.TestCase
             cloud = buildCoarseSemanticProbabilityCloud(ground, offGround, cfg);
 
             testCase.verifyEqual(cloud.mapType, "semanticNDTProbabilityCloud2D");
-            testCase.verifyEqual(cloud.classificationStage, "pillarOnlyCoarseValidation");
+            testCase.verifyEqual(cloud.classificationStage, "sharedFeatureSupport");
             testCase.verifyEqual(cloud.components.numComponents, 2);
             testCase.verifyEqual(sort(cloud.components.semanticName), ...
                 sort(["curb"; "pole"]));

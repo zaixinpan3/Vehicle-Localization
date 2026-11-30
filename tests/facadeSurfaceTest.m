@@ -55,27 +55,19 @@ classdef facadeSurfaceTest < matlab.unittest.TestCase
             testCase.verifyEmpty(a.pointLineIds);
             testCase.verifyFalse(any(b.mask,'all'));
         end
-        function profileLeavesOtherDatasetsOnTheirExistingAlgorithms(testCase)
-            urban=perceptionConfig('Downtown');suburban=perceptionConfig('Mississippi');carla=perceptionConfig('Carla');
-            testCase.verifyTrue(isfield(urban,'facadeSurface'));
-            testCase.verifyFalse(any(urban.semanticPrecision.classes=="facade"));
-            testCase.verifyFalse(isfield(suburban,'facadeSurface'));
-            testCase.verifyFalse(isfield(carla,'facadeSurface'));
-        end
-        function onlineMomentsRetainEveryMemberOfAcceptedPillars(testCase)
+        function onlineMomentsUseMeasuredPanelReturns(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
             file=fullfile(root,'data/raw/downTownPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,200);cfg=perceptionConfig('Downtown');
             cfg.featureNames="facade";cfg.coarseProbabilityCloud.storeDiagnostics=true;
-            result=perceiveFrame(frame,cfg);mask=result.diagnostics.offGround.facadeCellMask;
-            pillars=result.diagnostics.offGroundPointContext;
-            count=nnz(mask(pillars.pointPillarLinIdx));
+            result=perceiveFrame(frame,cfg);
+            count=numel(result.diagnostics.offGround.facadePanelPointIndices);
             testCase.verifyEqual(result.probabilityCloud.sourceSummary.selectedHitCount,count);
             testCase.verifyFalse(isfield(result.diagnostics.offGround.facade,'pointLineIds'));
             testCase.verifyFalse(isfield(result,'featureMasks'));
             testCase.verifyEqual(result.candidates.geometry.cellSize,[.3 .3],'AbsTol',1e-12);
-            testCase.verifyEqual(result.probabilityCloud.classificationStage,"pillarOnlyCoarseValidation");
+            testCase.verifyEqual(result.probabilityCloud.classificationStage,"sharedFeatureSupport");
         end
         function mappingEntryHonorsTheFacadeProfile(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));

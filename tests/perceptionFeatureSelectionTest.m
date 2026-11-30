@@ -38,7 +38,7 @@ classdef perceptionFeatureSelectionTest < matlab.unittest.TestCase
         end
         function datasetDefaultsSelectExactlyTheRequiredChannels(testCase)
             suburban=perceptionConfig("Mississippi"); urban=perceptionConfig("Downtown");
-            testCase.verifyEqual(suburban.featureNames,["curb","pole","trafficSign"]);
+            testCase.verifyEqual(suburban.featureNames,["curb","pole","facade","trafficSign"]);
             testCase.verifyEqual(urban.featureNames,["curb","pole","facade","trafficSign"]);
             testCase.verifyFalse(isfield(urban.coarseProbabilityCloud,'semanticNames'));
             testCase.verifyFalse(isfield(urban.offGroundFeatures,'facadeDetectionEnabled'));
@@ -87,8 +87,8 @@ classdef perceptionFeatureSelectionTest < matlab.unittest.TestCase
             actual=perceiveFrame(testCase.Frame,cfg);
             testCase.verifyFalse(isfield(actual.featureMasks,'roadMarking'));
             testCase.verifyFalse(isfield(actual.diagnostics.ground,'roadMarkingCellMask'));
-            testCase.verifyEqual(actual.candidates.semanticNames,["curb";"pole";"trafficSign"]);
-            testCase.verifyEqual(actual.probabilityCloud.semanticNames,["curb";"pole";"trafficSign"]);
+            testCase.verifyEqual(actual.candidates.semanticNames,["curb";"pole";"facade";"trafficSign"]);
+            testCase.verifyEqual(actual.probabilityCloud.semanticNames,["curb";"pole";"facade";"trafficSign"]);
         end
         function preservesCallerOrderAndAcceptsCellArrays(testCase)
             cfg=perceptionConfig(); cfg.featureNames={'trafficSign';'curb'};

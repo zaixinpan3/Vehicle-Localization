@@ -33,7 +33,7 @@ function cfg = featureMapBuildConfig()
     cfg.batchFrameCount = 30;
     cfg.batchFrameStride = 20;
 
-    % Semantic feature classes registered into the map (facades are off on this route)
+    % Semantic feature classes registered into the map
     perception = perceptionConfig("Mississippi");
     cfg.featureNames = perception.featureNames;
 

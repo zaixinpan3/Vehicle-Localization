@@ -101,12 +101,10 @@ classdef pillarPoleValidationTest < matlab.unittest.TestCase
         function emptyCloudIsSupported(t)
             e=t.measure(zeros(0,3),[.3 .3]);t.verifyEmpty(e.found);
         end
-        function offlineRetainsOriginalDetector(t)
+        function bothProductsUseTheSameShaftValidation(t)
             a=perceptionConfig('Mississippi','offline');b=perceptionConfig();
-            t.verifyEqual(a.offGroundFeatures.pole.detector,"pillar");
-            t.verifyEqual(a.voxel.voxelSize,[.3 .3]);
-            t.verifyEqual(b.offGroundFeatures.pole.detector,"validatedShaft");
-            t.verifyEqual(b.voxel.voxelSize,[.6 .6]);
+            t.verifyEqual(a.downtownStructure,b.downtownStructure);
+            t.verifyEqual(a.voxel.voxelSize,b.voxel.voxelSize);
         end
         function recordedCoarseBackendsKeepTheSameCandidates(t)
             t.assumeTrue(perceptionNativeAvailable);

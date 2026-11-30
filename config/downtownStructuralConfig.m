@@ -41,4 +41,6 @@ function cfg = downtownStructuralConfig(spacing)
         'minGroundPoints',12,'minGroundCells',6,'maxNearestGroundDistanceMeters',2.0, ...
         'groundFitIterations',3,'groundResidualToleranceMeters',0.15, ...
         'minGroundInlierFraction',0.70,'maxGroundRmsMeters',0.08,'maxGroundSlope',0.25);
+    cfg.exposedShaftMinimumPoints=cfg.denseRecovery.minPoints;
+    cfg.splitShaftRadiusMeters=spacing/2;
 end

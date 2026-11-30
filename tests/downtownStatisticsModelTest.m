@@ -10,8 +10,12 @@ classdef downtownStatisticsModelTest < matlab.unittest.TestCase
             for mode=["coarseProbabilityCloud","offline"]
                 cfg=perceptionConfig("Downtown",mode);
                 c=cfg.downtownCandidates;
-                testCase.verifyEqual(c.precisionFilter.rules,jsondecode(fileread( ...
-                    fullfile(fileparts(which('perceptionConfig')),'downtownBalancedRules.json'))));
+                trained=jsondecode(fileread(fullfile(fileparts(which('perceptionConfig')),'downtownBalancedRules.json')));
+                rules=c.precisionFilter.rules;
+                testCase.verifyEqual(rules.curb,trained.curb);
+                testCase.verifyEqual(rules.pole.anyOf{1},trained.pole);
+                testCase.verifyEqual(rules.facade.anyOf{1},trained.facade);
+                testCase.verifyEqual(rules.trafficSign,trained.trafficSign);
             end
         end
         function pooledPoleGateRejectsSpreadAndIgnoresCoordinateTranslation(testCase)
@@ -36,18 +40,23 @@ classdef downtownStatisticsModelTest < matlab.unittest.TestCase
             testCase.verifyEqual(coarse.voxel.voxelSize,fine.voxel.voxelSize);
             testCase.verifyEqual(pillarGridExtent(coarse.voxel),pillarGridExtent(fine.voxel));
             testCase.verifyEqual(coarse.downtownCandidates,fine.downtownCandidates);
-            testCase.verifyEqual(perceptionConfig('Mississippi').voxel.voxelSize,[.6 .6]);
-            testCase.verifyEqual(perceptionConfig('Carla').voxel.voxelSize,[.6 .6]);
+            testCase.verifyEqual(perceptionConfig('Mississippi').voxel.voxelSize,[.3 .3]);
+            testCase.verifyEqual(perceptionConfig('Carla').voxel.voxelSize,[.3 .3]);
         end
         function rejectsHistoricalClassifierLattice(testCase)
             testCase.verifyError(@()downtownCandidateConfig(.6),'perception:DowntownRuleLattice');
         end
-        function otherDatasetsRetainTheirExistingConfiguration(testCase)
-            for name=["Mississippi","Carla"]
-                cfg=perceptionConfig(name);
-                testCase.verifyFalse(isfield(cfg,'downtownCandidates'));
-                testCase.verifyFalse(isfield(cfg,'downtownStructure'));
-                testCase.verifyFalse(isfield(cfg,'downtownCurb'));
+        function datasetProfilesShareAllCandidateRules(testCase)
+            common=perceptionConfig("Downtown");
+            for dataset=["Mississippi","Carla","KITTI","nuScenes","LOCSP"]
+                for mode=["coarseProbabilityCloud","offline"]
+                    cfg=perceptionConfig(dataset,mode);
+                    testCase.verifyEqual(cfg.downtownCandidates,downtownCandidateConfig(.3,cfg.downtownStructure));
+                    testCase.verifyEqual(rmfield(cfg.downtownStructure,'exposedShaftMinimumPoints'), ...
+                        rmfield(common.downtownStructure,'exposedShaftMinimumPoints'));
+                    testCase.verifyEqual(cfg.facadeSurface.completion,common.facadeSurface.completion);
+                    testCase.verifyEqual(cfg.curbBoundary,common.curbBoundary);
+                end
             end
         end
         function singleRowRasterRetainsOneDescriptorPerPillar(testCase)

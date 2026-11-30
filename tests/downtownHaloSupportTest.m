@@ -30,7 +30,7 @@ classdef downtownHaloSupportTest < matlab.unittest.TestCase
             stats=struct('pillarIndices',int32([1;2;3]),'count',[20;20;20], ...
                 'meanXYZ',[.1 .1 0;.4 .1 2;.7 .1 4], ...
                 'covarianceXYZ',repmat([.001 0 .001 0 0 .01],3,1));
-            p=perceptionConfig('Downtown');groups=p.downtownCandidates.precisionFilter.rules.facade.allOf;
+            p=perceptionConfig('Downtown');groups=p.downtownCandidates.precisionFilter.rules.facade.anyOf{1}.allOf;
             veto=[];
             for k=1:numel(groups)
                 if iscell(groups),group=groups{k};else,group=groups(k);end

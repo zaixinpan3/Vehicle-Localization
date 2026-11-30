@@ -18,7 +18,9 @@ function result=analyzeDowntownPillarStatistics(pillars,cfg,cloudCfg,groundConte
     if all(geometry.cellSize<.6)
         maps.distributionShape=aggregatePillarDistributionShape(pillars.points,pillars.pointPillarLinIdx);
     end
-    maps.radiometry=aggregateDowntownRadiometry(pillars,cfg.trafficSignIntensityThreshold,groundContext);
+    if any(ismember(string(cloudCfg.semanticNames),["pole","facade","trafficSign"]))
+        maps.radiometry=aggregateDowntownRadiometry(pillars,cfg.trafficSignIntensityThreshold,groundContext);
+    end
     maps.pillarCounts=zeros(dims);maps.pillarCounts(ids)=stats.count;
     maps.pillarZRange=zeros(dims);maps.pillarZRange(ids)=height;
     maps.occupiedMask=maps.pillarCounts>0;

@@ -34,22 +34,15 @@ classdef wholePillarPerceptionTest < matlab.unittest.TestCase
             testCase.verifyEqual(grid.pointPillarSub,int32([1 1;334 1;207 184]));
             testCase.verifyEqual(grid.numFilteredPoints,3);
         end
-        function coarseLatticeNestsInsideTheOfflineLattice(testCase)
-            cfg=pillarGridConfig();
-            testCase.verifyEqual(cfg.executionMode,"coarseProbabilityCloud");
-            testCase.verifyEqual(cfg.voxelSize,[0.6 0.6]);
-            testCase.verifyEqual(cfg.gridDims,[100 100]);
-            testCase.verifyEqual(pillarGridExtent(cfg),[-29.9 30.1 -29.9 30.1],'AbsTol',1e-12);
-            % Every coarse boundary -29.9 + 0.6 k is an offline boundary -50 + 0.3 j.
-            offline=pillarGridExtent(pillarGridConfig("offline"));
-            k=0:100; j=(-29.9+0.6*k-offline(1))/0.3;
-            testCase.verifyEqual(j,round(j),'AbsTol',1e-9);
-            p=[-29.9 -29.9 0;30.09 -29.89 1;30.11 0 2;0 -29.91 3;12 5 4];
-            grid=pillarizePointCloud(p,cfg);
-            testCase.verifyEqual(grid.gridConfig.dims,[100 100]);
-            testCase.verifyEqual(grid.pointIndices,int32([1;2;5]));
-            testCase.verifyEqual(grid.pointPillarSub,int32([1 1;100 1;70 59]));
-            testCase.verifyError(@() pillarGridConfig("unknown"),'perception:InvalidExecutionMode');
+        function bothProductsIndexIdenticalPillars(testCase)
+            online=pillarGridConfig();offline=pillarGridConfig("offline");
+            testCase.verifyEqual(online.voxelSize,[0.3 0.3]);
+            points=[-49.99 -49.99 0;50.19 -49.99 1;50.21 0 2;12 5 4];
+            a=pillarizePointCloud(points,online);b=pillarizePointCloud(points,offline);
+            testCase.verifyEqual(a.pointIndices,int32([1;2;4]));
+            testCase.verifyEqual(a.pointPillarSub,b.pointPillarSub);
+            testCase.verifyEqual(a.gridConfig.dims,[334 334]);
+            testCase.verifyError(@()pillarGridConfig("unknown"),'perception:InvalidExecutionMode');
         end
         function rejectsVerticalPillarSpacing(testCase)
             cfg=pillarGridConfig(); cfg.voxelSize(3)=0.5;
@@ -99,7 +92,7 @@ classdef wholePillarPerceptionTest < matlab.unittest.TestCase
         end
         function shaftSharingItsPillarWithClutterStaysAPole(testCase)
             rng(7);
-            cfg=pillarGridConfig(); cfg.exclusionHalfSize=0;
+            cfg=pillarGridConfig();cfg.voxelSize=[.6 .6];cfg.gridDims=[100 100]; cfg.exclusionHalfSize=0;
             angle=linspace(0,2*pi,41).'; angle(end)=[];
             shaft=[1.6+0.05*cos(angle),1.6+0.05*sin(angle),linspace(-1,3,40).'];
             clutter=[1.3+0.6*rand(16,1),1.3+0.6*rand(16,1),0.3+0.3*randn(16,1)];
@@ -136,7 +129,7 @@ classdef wholePillarPerceptionTest < matlab.unittest.TestCase
             testCase.verifyLessThan(isolation(shaftRow),0.30);
             testCase.verifyError(@() computePillarDensityCore(shaft,ids(shaft),geometry,0.10,0.15,0.10), ...
                 'perception:InvalidDensityCore');
-            cfg=pillarGridConfig(); cfg.exclusionHalfSize=0;
+            cfg=pillarGridConfig();cfg.voxelSize=[.6 .6];cfg.gridDims=[100 100]; cfg.exclusionHalfSize=0;
             cloudCfg=coarseSemanticProbabilityCloudConfig(); cloudCfg.semanticNames="pole";
             structural=structuralPillarConfig(cfg.voxelSize(1));
             result=analyzeStructuralPillars(pillarizePointCloud(shaft,cfg),structural,cloudCfg);
@@ -163,13 +156,11 @@ classdef wholePillarPerceptionTest < matlab.unittest.TestCase
             pole=result.candidates.pillarIndices{result.candidates.semanticNames=="pole"};
             testCase.verifyTrue(ismember(grid.pointPillarLinIdx(row),pole));
             testCase.verifyTrue(result.featureMasks.pole(63010));
-            reference=loadPerceptionMaskReference("Missisipi",260);
-            added=find(result.featureMasks.pole & ~reference.featureMasks.pole);
-            xy=double([frame.x(added),frame.y(added)]);
-            center=double([frame.x(63010),frame.y(63010)]);
-            testCase.verifyNumElements(added,17);
-            testCase.verifyLessThan(max(vecnorm(xy-center,2,2)),0.35);
-            testCase.verifyTrue(all(result.featureMasks.pole(reference.featureMasks.pole)));
+            xy=double([frame.x(:) frame.y(:)]);
+            local=vecnorm(xy-xy(63010,:),2,2)<0.35;
+            testCase.verifyGreaterThanOrEqual(nnz(result.featureMasks.pole(local)),17);
+            height=double(frame.z(local & result.featureMasks.pole));
+            testCase.verifyGreaterThan(max(height)-min(height),2);
         end
         function coarseRuntimeHasNoSubpillarOrFineCalls(testCase)
             cfg=perceptionConfig("Downtown"); cfg.featureNames=["pole","facade","trafficSign"];

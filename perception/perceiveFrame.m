@@ -1,15 +1,7 @@
 function perception = perceiveFrame(frame, cfg)
 % perceiveFrame: Shared pillar analysis for online localization and mapping.
-% coarseProbabilityCloud (default) returns semantic pillar candidates and
-% planar Gaussian components. Mississippi and Downtown measure curb components from
-% observed face returns. Diagnostics expose their original indices
-% alongside the candidate pillars and their unrefined statistics.
-% Downtown coarse candidates depend only on whole-pillar distribution
-% statistics. Offline mapping uses its own fine point validation
-% within those immutable candidates. Online curb moments use measured face support.
-% Offline featureMasks address the original input point order. Ground segmentation is common
-% preprocessing in both modes, not point-level semantic feature refinement.
-% cfg is produced by perceptionConfig; frame requires x, y, z fields.
+% Both products share a lattice, semantic classifier, facade panels and pole shafts.
+% Offline labels address original point indices. Online moments are in the pose frame.
     assert(isstruct(frame) && all(isfield(frame, ["x", "y", "z"])), ...
         "frame must be a point-cloud struct with x, y, and z fields.");
     assert(isstruct(cfg) && all(isfield(cfg, ["voxel", "groundSegmentation", "groundFeatures", "offGroundFeatures"])), ...
@@ -36,35 +28,21 @@ function perception = perceiveFrame(frame, cfg)
     groundPointIdx = segmentGround(voxelGrid, cfg.groundSegmentation);
     [groundContext, offGroundVoxelGrid] = buildBranchInputs( ...
         frame, voxelGrid, groundPointIdx, cfg.voxel.voxelSize(1:2), cfg.groundFeatures.curb);
-    if isfield(cfg.offGroundFeatures, "facadeMaximumBaseHeight")
-        offGroundVoxelGrid.groundHeightMap = pillarGroundHeight(voxelGrid, groundPointIdx, ...
-            numel(frame.x), offGroundVoxelGrid.pillarGeometry);
-    end
-
     coarseCfg = resolveCoarseProbabilityCloudConfig(cfg);
     ground = struct();
     if any(featureNames=="curb")
         ground = analyzeGroundPillars(groundContext, cfg.groundFeatures, coarseCfg);
     end
     offGround = struct();
-    if any(ismember(featureNames,["pole","facade","trafficSign"])) || ...
-            (isfield(cfg,'downtownStructure') && any(featureNames=="curb"))
-        if isfield(cfg,'downtownStructure')
-            offGround = analyzeDowntownPillarStatistics(offGroundVoxelGrid,cfg.offGroundFeatures,coarseCfg,groundContext);
-        else
-            offGround = analyzeStructuralPillars(offGroundVoxelGrid,cfg.offGroundFeatures,coarseCfg);
-        end
-    end
-    if isfield(cfg,'downtownCandidates')
+    if ~isempty(featureNames)
+        offGround = analyzeDowntownPillarStatistics(offGroundVoxelGrid,cfg.offGroundFeatures,coarseCfg,groundContext);
         [ground,offGround] = classifyDowntownPillarStatistics(ground,offGround,featureNames,cfg.downtownCandidates);
-    elseif mode=="coarseProbabilityCloud" && isfield(cfg,"semanticPrecision")
-        [ground,offGround]=filterSemanticPillarCandidates(ground,offGround,featureNames,cfg.semanticPrecision,groundContext,offGroundVoxelGrid);
     end
-    if isfield(cfg,'facadePanel') && any(featureNames=="facade")
+    if any(featureNames=="facade")
         offGround.facadeSeedCells=offGround.facadeCellMask;
-        panelMembers=continueFacadePanels(offGroundVoxelGrid,offGround.facadeSeedCells,cfg.facadePanel);
+        panelMembers=continueFacadePanels(offGroundVoxelGrid,offGround.facadeSeedCells,cfg.facadeSurface.completion);
         panelMembers=refineFacadePanelSupport(offGroundVoxelGrid,offGround.facadeSeedCells, ...
-            panelMembers,cfg.facadePanel,cfg.facadeSurface.seed);
+            panelMembers,cfg.facadeSurface.completion,cfg.facadeSurface.seed);
         cells=offGroundVoxelGrid.pointPillarLinIdx(panelMembers);
         offGround.facadeCellMask=false(size(offGround.facadeSeedCells));
         offGround.facadeCellMask(cells)=true;
@@ -79,7 +57,7 @@ function perception = perceiveFrame(frame, cfg)
         offGround.facade.pillarLinIdx=find(offGround.facadeCellMask);
         offGround.facade.pillarLineIdx=double(offGround.facade.lineMap(offGround.facade.pillarLinIdx));
     end
-    if isfield(offGround,'shaftSeeds')
+    if any(featureNames=="pole")
         shafts=exposedPoleShafts(offGroundVoxelGrid,offGround.shaftSeeds,cfg.downtownStructure);
         pillarIds=offGroundVoxelGrid.pointPillarLinIdx;
         cells=pillarIds(shafts);
@@ -100,33 +78,22 @@ function perception = perceiveFrame(frame, cfg)
     end
     candidates = buildPerceptionCandidates(voxelGrid, ground, offGround, coarseCfg.semanticNames);
     geometryGround=ground;boundaryDetails=table();
-    useBoundary=mode=="coarseProbabilityCloud" && any(featureNames=="curb") && ...
-        isfield(cfg,'curbBoundary') && cfg.curbBoundary.enabled;
-    useFaceReturns=useBoundary && isfield(cfg.curbBoundary,'useFaceReturns') && cfg.curbBoundary.useFaceReturns;
+    useBoundary=mode=="coarseProbabilityCloud" && any(featureNames=="curb");
     if useBoundary
-        if useFaceReturns
-            fitGround=ground;
-            rotation=coarseCfg.projectionRotation;translation=coarseCfg.projectionTranslation;
-            if isfield(cfg,'downtownCurb')
-                % Downtown pillars and ground returns live in mount-corrected axes.
-                ids=find(ground.curbCellMask);
-                centers=([ground.moments.mean(ids,:),ground.moments.meanZ(ids)]-translation)*rotation;
-                fitGround.moments.mean(ids,:)=centers(:,1:2);
-                fitGround.moments.meanZ(ids)=centers(:,3);
-                rotation=eye(3);translation=zeros(1,3);
-            end
-            [~,boundaryDetails,face]=estimateCurbBoundaryGeometry(fitGround,groundContext, ...
-                rotation,translation,cfg.curbBoundary);
-            [col,row]=ind2sub(fliplr(ground.cellMapSize),groundContext.groundCellLinIdx(face));
-            cells=sub2ind(ground.cellMapSize,row,col);
-            geometryGround.moments=aggregatePlanarCellMoments(groundContext.groundPoints(face,:), ...
-                cells,numel(ground.curbCellMask),coarseCfg.projectionRotation,coarseCfg.projectionTranslation,useNative);
-            geometryGround.stats.countMap=reshape(geometryGround.moments.count,ground.cellMapSize);
-            geometryGround.curbCellMask=geometryGround.stats.countMap>0;
-        else
-            [geometryGround.moments,boundaryDetails]=estimateCurbBoundaryGeometry(ground,groundContext, ...
-                coarseCfg.projectionRotation,coarseCfg.projectionTranslation,cfg.curbBoundary);
-        end
+        % Fit in the leveled scan lattice and publish moments in the pose frame.
+        fitGround=ground;
+        ids=find(ground.curbCellMask);
+        centers=([ground.moments.mean(ids,:),ground.moments.meanZ(ids)]-coarseCfg.projectionTranslation)*coarseCfg.projectionRotation;
+        fitGround.moments.mean(ids,:)=centers(:,1:2);
+        fitGround.moments.meanZ(ids)=centers(:,3);
+        [~,boundaryDetails,face]=estimateCurbBoundaryGeometry(fitGround,groundContext, ...
+            eye(3),zeros(1,3),cfg.curbBoundary);
+        [col,row]=ind2sub(fliplr(ground.cellMapSize),groundContext.groundCellLinIdx(face));
+        cells=sub2ind(ground.cellMapSize,row,col);
+        geometryGround.moments=aggregatePlanarCellMoments(groundContext.groundPoints(face,:), ...
+            cells,numel(ground.curbCellMask),coarseCfg.projectionRotation,coarseCfg.projectionTranslation,useNative);
+        geometryGround.stats.countMap=reshape(geometryGround.moments.count,ground.cellMapSize);
+        geometryGround.curbCellMask=geometryGround.stats.countMap>0;
     end
     probabilityCloud = buildCoarseSemanticProbabilityCloud(geometryGround, offGround, coarseCfg);
     if useBoundary
@@ -142,8 +109,8 @@ function perception = perceiveFrame(frame, cfg)
     if logical(coarseCfg.storeDiagnostics)
         perception.diagnostics = struct("ground", ground, "offGround", offGround, "pillars", voxelGrid.statistics, ...
             "groundPointContext",groundContext,"offGroundPointContext",offGroundVoxelGrid);
-        if useBoundary,perception.diagnostics.curbBoundaryFit=boundaryDetails;end
-        if useFaceReturns
+        if useBoundary
+            perception.diagnostics.curbBoundaryFit=boundaryDetails;
             perception.diagnostics.curbPointIndices=groundContext.groundOriginalPointIdx(face);
         end
     end
@@ -298,27 +265,6 @@ function xyView = buildGroundXYView(voxelGrid, cellSizeXY, groundPointMask, curb
         xyView.cellPointLocalIdx = int32(pointLocalIdx(sortOrder));
         xyView.cellPointIndices = int32(pointIndices(sortOrder));
     end
-end
-
-function heights = pillarGroundHeight(voxelGrid, groundPointIdx, numFramePoints, target)
-% pillarGroundHeight: Median ground-return height of every pillar of the
-% (cropped) target lattice. Pillars without ground returns take the nearest
-% ground-bearing pillar within three pillars and remain NaN beyond.
-    isGround = false(numFramePoints, 1);
-    isGround(double(groundPointIdx)) = true;
-    rows = isGround(double(voxelGrid.pointIndices));
-    dims = double(voxelGrid.pillarGeometry.mapSize);
-    full = nan(dims);
-    if any(rows)
-        full(:) = accumarray(double(voxelGrid.pointPillarLinIdx(rows)), double(voxelGrid.points(rows, 3)), ...
-            [prod(dims) 1], @median, NaN);
-        known = ~isnan(full);
-        [distance, nearest] = bwdist(known);
-        fill = ~known & distance <= 3;
-        full(fill) = full(nearest(fill));
-    end
-    offset = round((double(target.origin) - double(voxelGrid.pillarGeometry.origin)) ./ double(target.cellSize));
-    heights = full(offset(2) + (1:target.mapSize(1)), offset(1) + (1:target.mapSize(2)));
 end
 
 function pillars = subsetOffGroundPillars(source, selected)

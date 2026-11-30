@@ -1,89 +1,58 @@
 function cfg = perceptionConfig(dataset, executionMode)
-% perceptionConfig: Shared pillar perception and offline point refinement.
-% executionMode selects the product and its lattice: coarseProbabilityCloud
-% (default) returns a sparse semantic Gaussian cloud for localization from
-% 0.6 m pillars (0.3 m for Downtown); offline returns detailed point masks used
-% by mapping from 0.3 m pillars. Every pillar-stage parameter is derived for the
-% selected lattice, so change the mode here rather than after construction.
-% cfg.featureNames selects the semantic channels for this invocation.
-% Mississippi and Downtown use measured curb-face returns for online curb components.
-% Mississippi defaults to every channel except facade; Downtown selects all.
-% Downtown uses the joint reviewV12 curb, wall, pole and sign support rules,
-% with no external-project or recorded-label runtime dependency.
-% Both Downtown products use the same balanced pillar candidate rules.
-% Carla (CARLA Town10HD semantic LiDAR, no intensity) selects curb, pole and
-% facade with the CARLA-tuned values of carlaPerceptionProfile.
-% KITTI and nuScenes process scans already leveled at the IMU and rear axle,
-% respectively. Their fixed profiles share the 0.3 m pillar classifier.
-% Override featureNames with any subset, or strings(1,0) for no channels.
-% voxel.voxelSize contains exactly two XY spacings. Pillars retain full XYZ statistics.
+% Configure one pillar detector for mapping and localization.
+% Sensor profiles supply the measured frame, numeric thresholds and output channels.
     if nargin < 1 || isempty(dataset), dataset = "Mississippi"; end
     if nargin < 2 || isempty(executionMode), executionMode = "coarseProbabilityCloud"; end
     dataset = lower(string(dataset));
-    assert(isscalar(dataset) && any(dataset == ["mississippi", "missisipi", "downtown", "carla", "kitti", "nuscenes", "locsp"]), ...
-        "Unknown perception dataset profile.");
-    if dataset == "locsp"
-        cfg = locspPerceptionProfile(executionMode);
-        return
-    end
-    if any(dataset == ["kitti","nuscenes"])
-        cfg = perceptionConfig("Downtown", executionMode);
-        cfg.featureNames = ["curb","pole","facade"];
-        cfg.curbBoundary.enabled = false;
-        cfg.curbBoundary.useFaceReturns = false;
-        if dataset == "kitti"
-            % The measured OXTS road elevation (-0.98 m) degraded pose tracking.
-            groundPrior = -1.44;
-        else
-            % Median road elevation in the leveled rear-axle frame.
-            groundPrior = 0.01;
-        end
-        % Independent sweep checks retained these two curb settings for both sensors.
-        cfg.groundFeatures.curb.extractionHeightStepMinMeters = 0.035;
-        cfg.downtownCandidates.curbExtensionMeters = 16;
-        cfg.groundSegmentation.slopeGridPriorHeight = groundPrior;
-        cfg.groundSegmentation.groundSeedMaxZ = groundPrior;
-        return
-    end
-    cfg = struct();
+    if dataset == "missisipi", dataset = "mississippi"; end
+    assert(isscalar(dataset) && ismember(dataset, ...
+        ["mississippi","downtown","carla","kitti","nuscenes","locsp"]), "Unknown perception dataset profile.");
+
     cfg.executionMode = string(executionMode);
-    cfg.executionBackend = "auto"; % Native kernels when built; otherwise MATLAB.
-    cfg.compactGroundRaster = true; % Trim empty margins, retaining all ground and its halo.
-    cfg.frameCalibration = lidarFrameCalibrationConfig(dataset);
-    cfg.voxel = pillarGridConfig(cfg.executionMode, dataset);
+    cfg.executionBackend = "auto";
+    cfg.compactGroundRaster = true;
+    cfg.voxel = pillarGridConfig(cfg.executionMode);
     spacing = cfg.voxel.voxelSize(1);
     cfg.groundSegmentation = groundSegmentationConfig(spacing);
     cfg.groundFeatures = groundFeatureConfig(spacing);
+    cfg.groundFeatures.collectPillarDistributionShape = true;
     cfg.offGroundFeatures = structuralPillarConfig(spacing);
-    if abs(spacing-.6)<1e-12
-        cfg.offGroundFeatures.pole.distributionValidation=pillarPoleDistributionConfig(dataset);
+    cfg.offGroundFeatures.pillarStatistics = struct('facadeMinimumPoints',1,'facadeMinimumHeight',0.10);
+    cfg.facadeSurface = facadeSurfaceConfig(spacing);
+    cfg.downtownCurb = downtownCurbConfig(spacing);
+    cfg.downtownStructure = downtownStructuralConfig(spacing);
+    for field = string(fieldnames(cfg.downtownCurb.groundOverrides)).'
+        cfg.groundFeatures.curb.(field) = cfg.downtownCurb.groundOverrides.(field);
     end
-    cloudCfg = coarseSemanticProbabilityCloudConfig(cfg.voxel);
-    cfg.featureNames = cloudCfg.semanticNames;
-    if ~any(dataset == ["downtown", "carla"]), cfg.featureNames(cfg.featureNames=="facade") = []; end
-    if dataset == "carla", cfg.featureNames(cfg.featureNames=="trafficSign") = []; end
-    cfg.coarseProbabilityCloud = rmfield(cloudCfg,"semanticNames");
-    cfg.fine = finePerceptionConfig();
-    cfg.semanticPrecision = semanticPillarPrecisionConfig(spacing,dataset);
-    if dataset == "downtown"
-        cfg.groundFeatures.collectPillarDistributionShape=spacing<.6;
-        cfg.facadeSurface = facadeSurfaceConfig(spacing);
-        cfg.downtownCurb = downtownCurbConfig(spacing);
-        cfg.downtownStructure = downtownStructuralConfig(spacing);
-        cfg.downtownCandidates = downtownCandidateConfig(spacing);
-        cfg.offGroundFeatures.trafficSignIntensityThreshold = 1600;
-        cfg.facadeSurface.trafficSignIntensityThreshold = 1600;
-        if spacing<.6
-            cfg.offGroundFeatures.pillarStatistics=struct('facadeMinimumPoints',1,'facadeMinimumHeight',0.10);
-        end
-        for field = string(fieldnames(cfg.downtownCurb.groundOverrides)).'
-            cfg.groundFeatures.curb.(field) = cfg.downtownCurb.groundOverrides.(field);
-        end
-        cfg.semanticPrecision.enabled = false;
-        cfg.semanticPrecision.classes = strings(1,0);
+    cfg.curbBoundary = curbBoundaryGeometryConfig();
+    cloud = coarseSemanticProbabilityCloudConfig(cfg.voxel);
+    cfg.coarseProbabilityCloud = rmfield(cloud,"semanticNames");
+    cfg.featureNames = ["curb","pole","facade"];
+    cfg.frameCalibration = lidarFrameCalibrationConfig();
+    cfg.offGroundFeatures.trafficSignIntensityThreshold = 1600;
+    switch dataset
+        case "downtown"
+            cfg.featureNames = cloud.semanticNames;
+        case "mississippi"
+            cfg.frameCalibration = lidarFrameCalibrationConfig(dataset);
+            cfg.featureNames = cloud.semanticNames;
+            cfg.offGroundFeatures.trafficSignIntensityThreshold = 1800;
+            cfg.downtownStructure.exposedShaftMinimumPoints = 16;
+        case "carla"
+            cfg.frameCalibration = lidarFrameCalibrationConfig(dataset);
+            cfg = carlaPerceptionProfile(cfg);
+        case {"kitti","nuscenes"}
+            cfg.groundFeatures.curb.extractionHeightStepMinMeters = 0.035;
+            if dataset=="nuscenes", cfg.groundSegmentation.slopeGridPriorHeight=0.01; end
+        case "locsp"
+            values = jsondecode(fileread(fullfile(fileparts(mfilename("fullpath")), "locspCalibration.json")));
+            cfg.voxel.exclusionHalfSize = 0; % Already removed in base-link axes.
+            cfg.groundSegmentation.slopeGridPriorHeight = values.groundHeightM;
+            cfg.groundFeatures.curb.extractionHeightStepMinMeters = values.curbStepMinM;
+            cfg.downtownCurb.surfaceCheck.minStep = values.curbStepMinM;
+            cfg.downtownCurb.bendStep.minStep = values.curbStepMinM;
     end
-    cfg.curbBoundary=curbBoundaryGeometryConfig();
-    cfg.curbBoundary.enabled=cfg.executionMode=="coarseProbabilityCloud";
-    cfg.curbBoundary.useFaceReturns = ismember(dataset,["mississippi","missisipi","downtown"]);
-    if dataset == "carla", cfg = carlaPerceptionProfile(cfg); end
+    cfg.downtownCandidates = downtownCandidateConfig(spacing,cfg.downtownStructure);
+    cfg.groundSegmentation.groundSeedMaxZ = cfg.groundSegmentation.slopeGridPriorHeight;
+    cfg.facadeSurface.trafficSignIntensityThreshold = cfg.offGroundFeatures.trafficSignIntensityThreshold;
 end
