@@ -16,7 +16,8 @@ function selected = refineFacadePanelSupport(grid, seeds, selected, panel, seedF
     centers=sums./count;
     indices=unique(group(eligible));
     tree=KDTreeSearcher(xyz);
-    planar=false(n,1);diffuse=false(n,1);
+    selected=confirmPanelReturns(xyz,group,centers,selected,panel,seedFit,spacing);
+    planar=false(n,1);
     normals=zeros(n,3);offset=zeros(n,1);
     for start=1:256:numel(indices)
         idx=indices(start:min(start+255,end));
@@ -30,8 +31,6 @@ function selected = refineFacadePanelSupport(grid, seeds, selected, panel, seedF
             [variance,order]=sort(variance);
             normal=basis(:,order(1));
             k=idx(j);
-            diffuse(k)=variance(1)>panel.maxPointDistanceMeters^2 && ...
-                abs(normal(3))>sind(seedFit.maximumNormalAngleDegrees);
             planar(k)=numel(ids)>=panel.minAnchorPoints && ...
                 variance(1)<=(panel.maxPointDistanceMeters/2)^2 && ...
                 variance(2)>=(2*panel.maxPointDistanceMeters)^2 && ...
@@ -40,36 +39,12 @@ function selected = refineFacadePanelSupport(grid, seeds, selected, panel, seedF
             offset(k)=center*normal;
         end
     end
-    % Decline a diffuse patch only when a gap separates its own short
-    % height interval from a supported vertical interval in the same area.
-    suspect=find(diffuse & accumarray(group,double(selected),[n 1],@max)>0);
-    if ~isempty(suspect)
-        xyTree=KDTreeSearcher(xyz(:,1:2));
-        columns=rangesearch(xyTree,centers(suspect,1:2),seedFit.supportRadiusMeters,'SortIndices',false);
-        for j=1:numel(suspect)
-            k=suspect(j);
-            heights=sort(xyz(columns{j},3));
-            edges=[1;find(diff(heights)>panel.connectivityCellMeters)+1;numel(heights)+1];
-            lower=heights(edges(1:end-1));
-            upper=heights(edges(2:end)-1);
-            [~,layer]=min(max(lower-centers(k,3),centers(k,3)-upper));
-            spans=upper-lower;
-            diffuse(k)=spans(layer)<panel.minAnchorHeightMeters/2 && ...
-                any(spans>=panel.minAnchorHeightMeters/2);
-        end
-        selected=selected & ~diffuse(group);
-    end
     % A thin local patch must extend in both width and height before it
     % can contribute a new surface. Keep only measured inliers.
     strong=find(planar);
     if isempty(strong),return;end
     labels=pcsegdist(pointCloud(single(bins(strong,:))),sqrt(3)+1e-4);
-    for label=1:max(labels)
-        cells=strong(labels==label);
-        span=max(centers(cells,:),[],1)-min(centers(cells,:),[],1);
-        planar(cells)=hypot(span(1),span(2))>=panel.minAnchorWidthMeters && ...
-            span(3)>=panel.minAnchorHeightMeters/2;
-    end
+    planar(strong)=spansWall(labels,centers(strong,:),panel);
     % A verified fit also covers its observed neighbors across cell edges.
     strong=find(planar);
     for start=1:256:numel(strong)
@@ -82,4 +57,59 @@ function selected = refineFacadePanelSupport(grid, seeds, selected, panel, seedF
             selected(rows(inlier))=true;
         end
     end
+end
+
+function kept = confirmPanelReturns(xyz,group,centers,proposed,panel,seedFit,spacing)
+% A continued XY column can contain several surfaces. Fit near each
+% occupied 3D cell and publish only returns on a supported wall patch.
+    kept=false(size(proposed));
+    rows=find(proposed);
+    if numel(rows)<seedFit.minimumPoints,return;end
+    wallTree=KDTreeSearcher(xyz(rows,:));
+    occupied=unique(group(rows));
+    tolerance=panel.maxPointDistanceMeters;
+    for start=1:256:numel(occupied)
+        cells=occupied(start:min(start+255,end));
+        neighbors=rangesearch(wallTree,centers(cells,:),seedFit.supportRadiusMeters,'SortIndices',false);
+        for j=1:numel(cells)
+            members=rows(neighbors{j});
+            if numel(members)<seedFit.minimumPoints,continue;end
+            wall=xyz(members,:);
+            xy=wall(:,1:2);
+            [axesXY,spread]=eig(cov(xy,1),'vector');
+            [~,minor]=min(spread);
+            depth=xy*axesXY(:,minor);
+            core=wall(abs(depth-median(depth))<=tolerance,:);
+            if size(core,1)<seedFit.minimumPoints
+                continue
+            end
+            [basis,variance]=eig(cov(core,1),'vector');
+            [variance,order]=sort(variance);
+            normal=basis(:,order(1));
+            if variance(2)>=tolerance^2 && ...
+                    abs(normal(3))<=sind(seedFit.maximumNormalAngleDegrees)
+                residual=abs((wall-mean(core,1))*normal);
+                kept(members(residual<=tolerance))=true;
+            end
+        end
+    end
+    % Extent belongs to the connected surface, including at sparsely sampled
+    % wall edges where one fit may cover only a few scan rings.
+    if ~any(kept),return;end
+    [occupied,~,membership]=unique(group(kept));
+    patchCenters=centers(occupied,:);
+    labels=pcsegdist(pointCloud(patchCenters),panel.connectivityCellMeters+spacing);
+    supported=spansWall(labels,patchCenters,panel);
+    kept(kept)=supported(membership);
+end
+
+function supported = spansWall(labels,centers,panel)
+    span=zeros(max(labels),3);
+    for dim=1:3
+        span(:,dim)=accumarray(labels,centers(:,dim),[],@max)- ...
+            accumarray(labels,centers(:,dim),[],@min);
+    end
+    wide=hypot(span(:,1),span(:,2))>=panel.minAnchorWidthMeters;
+    tall=span(:,3)>=panel.minAnchorHeightMeters/2;
+    supported=wide(labels) & tall(labels);
 end
