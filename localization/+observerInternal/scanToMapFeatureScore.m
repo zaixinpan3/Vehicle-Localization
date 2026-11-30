@@ -18,7 +18,8 @@ function packet=scanToMapFeatureScore(fixed,moving,pose,radius)
     for k=1:numel(names)
         mapClass=classComponents(fixed,names(k));
         scanClass=classComponents(moving,names(k));
-        [score,ascent,precision,support]=directionalEvidence(mapClass,scanClass,R,background);
+        scanWeights=selfSupportWeights(scanClass,background);
+        [score,ascent,precision,support]=directionalEvidence(mapClass,scanClass,R,background,scanWeights);
         c=struct('name',names(k),'logEvidence',score,'supportFraction',support, ...
             'gradient',-ascent,'gram',precision);
         packet.channels(k)=c;
@@ -38,35 +39,51 @@ function c=classComponents(cloud,name)
     c=struct('mu',cloud.mean(use,:),'cov',cloud.covariance(:,:,use),'weight',w/sum(w));
 end
 
-function [score,g,H,mass]=directionalEvidence(reference,query,R,rho)
+function weights=selfSupportWeights(scan,rho)
+    % Use the original class masses for all within-scan overlaps.
+    count=numel(scan.weight);
+    selfDensity=zeros(count,1);
+    blockSize=max(1,floor(250000/count));
+    for start=1:blockSize:count
+        j=start:min(start+blockSize-1,count);
+        pairs=gaussianPairs(scan,scan.mu(j,:),scan.cov(:,:,j));
+        selfDensity(j)=sum(pairs,1).';
+    end
+    weights=scan.weight.*(rho+selfDensity);
+    weights=weights/sum(weights);
+end
+
+function [density,qx,qy,a,b,d,detS]=gaussianPairs(reference,center,covariance)
+    % Rows are reference components, columns are the transported query block.
+    a=reshape(reference.cov(1,1,:),[],1)+reshape(covariance(1,1,:),1,[]);
+    b=reshape(reference.cov(1,2,:),[],1)+reshape(covariance(1,2,:),1,[]);
+    d=reshape(reference.cov(2,2,:),[],1)+reshape(covariance(2,2,:),1,[]);
+    detS=a.*d-b.^2;
+    dx=reference.mu(:,1)-center(:,1).';
+    dy=reference.mu(:,2)-center(:,2).';
+    qx=(d.*dx-b.*dy)./detS;
+    qy=(a.*dy-b.*dx)./detS;
+    squaredDistance=max(0,dx.*qx+dy.*qy);
+    density=reference.weight.*exp(-0.5*squaredDistance)./(2*pi*sqrt(detS));
+end
+
+function [score,g,H,mass]=directionalEvidence(reference,query,R,rho,scanWeights)
     center=query.mu*R.';
     lever=[-center(:,2),center(:,1)];
     rotated=pagemtimes(pagemtimes(R,query.cov),R.');
     xx=reshape(rotated(1,1,:),1,[]);
     xy=reshape(rotated(1,2,:),1,[]);
     yy=reshape(rotated(2,2,:),1,[]);
-    fxx=reshape(reference.cov(1,1,:),[],1);
-    fxy=reshape(reference.cov(1,2,:),[],1);
-    fyy=reshape(reference.cov(2,2,:),[],1);
     H=zeros(3);g=zeros(3,1);score=0;mass=0;
     % Each column needs every same-class partner for its mixture density.
     % Block only the query components to bound temporary pair-array size.
     blockSize=max(1,floor(250000/size(reference.mu,1)));
     for start=1:blockSize:size(query.mu,1)
         j=start:min(start+blockSize-1,size(query.mu,1));
-        a=fxx+xx(j);
-        b=fxy+xy(j);
-        d=fyy+yy(j);
-        detS=a.*d-b.^2;
-        dx=reference.mu(:,1)-center(j,1).';
-        dy=reference.mu(:,2)-center(j,2).';
-        qx=(d.*dx-b.*dy)./detS;
-        qy=(a.*dy-b.*dx)./detS;
-        squaredDistance=max(0,dx.*qx+dy.*qy);
-        pairDensity=reference.weight.*exp(-0.5*squaredDistance)./(2*pi*sqrt(detS));
+        [pairDensity,qx,qy,a,b,d,detS]=gaussianPairs(reference,center(j,:),rotated(:,:,j));
         total=sum(pairDensity,1);
-        weight=pairDensity./(rho+total).*query.weight(j).';
-        score=score+log1p(total/rho)*query.weight(j);
+        weight=pairDensity./(rho+total).*scanWeights(j).';
+        score=score+log1p(total/rho)*scanWeights(j);
         mass=mass+sum(weight,'all');
         lx=lever(j,1).';ly=lever(j,2).';
         da=-2*xy(j);db=xx(j)-yy(j);dd=2*xy(j);

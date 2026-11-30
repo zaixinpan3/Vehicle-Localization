@@ -72,20 +72,19 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             testCase.verifyEqual(registration.gradient,[0;0;shapeYaw],AbsTol=1e-14);
             testCase.verifyEqual(registration.pairPrecision,blkdiag(scatter\eye(2),0),AbsTol=1e-14);
         end
-        function alignedMixtureCanHaveAResidualGradient(testCase)
+        function asymmetricMixtureMaximizesScoreAtAlignment(testCase)
             [map,scan]=centeredEllipse();
             c=scan.components;
             c.mean=[0,0;2,0];
             c.covariance=repmat(c.covariance,1,1,2);
             c.semanticName=repmat(c.semanticName,2,1);
             c.mixtureWeight=[0.8;0.2];c.repeatability=ones(2,1);c.numComponents=2;
-            map.components=c;scan.components=c;
-            cfg=overlapGradientConfig();rho=1/(pi*cfg.localMapRadius^2);
-            m=localizationSupport.evaluateOverlapGradient(map,scan,zeros(3,1),cfg);
-            step=[1e-5;0;0];
-            derivative=(pairScore(c,c,step,rho)-pairScore(c,c,-step,rho))/(2*step(1));
-            testCase.verifyGreaterThan(abs(derivative),1e-4);
-            testCase.verifyEqual(m.gradient(1),-derivative,AbsTol=1e-8);
+            truth=[3,-2,.37];
+            scan.components=c;map.components=place(c,truth);
+            aligned=localizationSupport.evaluateOverlapGradient(map,scan,truth(:));
+            displaced=localizationSupport.evaluateOverlapGradient(map,scan,truth(:)+[.1;-.2;.05]);
+            testCase.verifyEqual(aligned.gradient,zeros(3,1),AbsTol=1e-12);
+            testCase.verifyGreaterThan(aligned.logEvidence,displaced.logEvidence);
         end
         function mixtureMassScaleDoesNotChangeTheChannel(testCase)
             [map,source,truth]=scene();pose=(truth+[0.2,0.1,deg2rad(2)]).';
@@ -209,15 +208,12 @@ end
 
 function [score,precision,support]=pairScore(map,scan,pose,rho)
     rotation=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
-    pairs=zeros(map.numComponents,scan.numComponents);
-    for i=1:map.numComponents
-        for j=1:scan.numComponents
-            scatter=map.covariance(:,:,i)+rotation*scan.covariance(:,:,j)*rotation.';
-            delta=map.mean(i,:).'-pose(1:2)-rotation*scan.mean(j,:).';
-            pairs(i,j)=exp(-0.5*delta.'*(scatter\delta))/(2*pi*sqrt(det(scatter)));
-        end
-    end
-    a=map.mixtureWeight;b=scan.mixtureWeight;
+    pairs=pairOverlaps(map,scan,rotation,pose(1:2));
+    self=pairOverlaps(scan,scan,eye(2),zeros(2,1));
+    a=map.mixtureWeight/sum(map.mixtureWeight);
+    beta=scan.mixtureWeight/sum(scan.mixtureWeight);
+    b=beta.*(rho+self.'*beta);
+    b=b/sum(b);
     score=log1p((a.'*pairs)/rho)*b;
     if nargout<2,return;end
     precision=zeros(3);
@@ -229,6 +225,17 @@ function [score,precision,support]=pairScore(map,scan,pose,rho)
         for i=1:map.numComponents
             scatter=map.covariance(:,:,i)+rotation*scan.covariance(:,:,j)*rotation.';
             precision=precision+mass(i,j)*(B.'*(scatter\B));
+        end
+    end
+end
+
+function pairs=pairOverlaps(map,scan,rotation,translation)
+    pairs=zeros(map.numComponents,scan.numComponents);
+    for i=1:map.numComponents
+        for j=1:scan.numComponents
+            scatter=map.covariance(:,:,i)+rotation*scan.covariance(:,:,j)*rotation.';
+            delta=map.mean(i,:).'-translation-rotation*scan.mean(j,:).';
+            pairs(i,j)=exp(-0.5*delta.'*(scatter\delta))/(2*pi*sqrt(det(scatter)));
         end
     end
 end
