@@ -1,12 +1,12 @@
 function perception = perceiveFrame(frame, cfg)
 % perceiveFrame: Shared pillar analysis for online localization and mapping.
 % coarseProbabilityCloud (default) returns semantic pillar candidates and
-% planar Gaussian components. Mississippi measures curb components from
-% observed face returns. Its diagnostics expose their original indices
+% planar Gaussian components. Mississippi and Downtown measure curb components from
+% observed face returns. Diagnostics expose their original indices
 % alongside the candidate pillars and their unrefined statistics.
 % Downtown coarse candidates depend only on whole-pillar distribution
-% statistics. Point and neighborhood validation runs only in offline mode
-% within those immutable candidates. Output moments retain whole pillars.
+% statistics. Offline mapping uses its own fine point validation
+% within those immutable candidates. Online curb moments use measured face support.
 % Offline featureMasks address the original input point order. Ground segmentation is common
 % preprocessing in both modes, not point-level semantic feature refinement.
 % cfg is produced by perceptionConfig; frame requires x, y, z fields.
@@ -67,8 +67,18 @@ function perception = perceiveFrame(frame, cfg)
     useFaceReturns=useBoundary && isfield(cfg.curbBoundary,'useFaceReturns') && cfg.curbBoundary.useFaceReturns;
     if useBoundary
         if useFaceReturns
-            [~,boundaryDetails,face]=estimateCurbBoundaryGeometry(ground,groundContext, ...
-                coarseCfg.projectionRotation,coarseCfg.projectionTranslation,cfg.curbBoundary);
+            fitGround=ground;
+            rotation=coarseCfg.projectionRotation;translation=coarseCfg.projectionTranslation;
+            if isfield(cfg,'downtownCurb')
+                % Downtown pillars and ground returns live in mount-corrected axes.
+                ids=find(ground.curbCellMask);
+                centers=([ground.moments.mean(ids,:),ground.moments.meanZ(ids)]-translation)*rotation;
+                fitGround.moments.mean(ids,:)=centers(:,1:2);
+                fitGround.moments.meanZ(ids)=centers(:,3);
+                rotation=eye(3);translation=zeros(1,3);
+            end
+            [~,boundaryDetails,face]=estimateCurbBoundaryGeometry(fitGround,groundContext, ...
+                rotation,translation,cfg.curbBoundary);
             [col,row]=ind2sub(fliplr(ground.cellMapSize),groundContext.groundCellLinIdx(face));
             cells=sub2ind(ground.cellMapSize,row,col);
             geometryGround.moments=aggregatePlanarCellMoments(groundContext.groundPoints(face,:), ...

@@ -53,7 +53,7 @@ and available intensity/reflectivity maxima with finite sample counts.
 The coarse path has no Z index, height bins, occupancy runs or finer cells.
 Reading returns, rejecting invalid measurements, separating terrain and
 accumulating whole-pillar statistics are common preprocessing.
-There is no online point-level feature refinement.
+The Downtown and Mississippi online curb components use measured returns supported by a fitted curb face.
 
 Useful original ideas are retained: terrain-relative curb geometry, road-edge
 continuity and adjacency, road reflectivity contrast, and vertical pole support

@@ -6,11 +6,16 @@ classdef curbSurfaceGeometryTest < matlab.unittest.TestCase
         end
     end
     methods (Test)
-        function profileIsRestrictedToCoarseMississippi(testCase)
-            coarse=perceptionConfig("Mississippi");offline=perceptionConfig("Mississippi","offline");downtown=perceptionConfig("Downtown");
-            testCase.verifyTrue(coarse.curbBoundary.enabled);
-            testCase.verifyFalse(offline.curbBoundary.enabled);
-            testCase.verifyFalse(downtown.curbBoundary.enabled);
+        function measuredFaceProfiles(testCase)
+            for name=["Downtown","Mississippi"]
+                coarse=perceptionConfig(name);offline=perceptionConfig(name,"offline");
+                testCase.verifyTrue(coarse.curbBoundary.enabled && coarse.curbBoundary.useFaceReturns);
+                testCase.verifyFalse(offline.curbBoundary.enabled);
+            end
+            for name=["KITTI","nuScenes"]
+                transfer=perceptionConfig(name);
+                testCase.verifyFalse(transfer.curbBoundary.enabled);
+            end
         end
         function boundaryScatterPreservesPositiveJointCovariance(testCase)
             c=scatterFixture();before=c.components;cfg=curbBoundaryGeometryConfig();

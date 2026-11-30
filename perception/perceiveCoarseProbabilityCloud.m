@@ -2,7 +2,7 @@ function [probabilityCloud, diagnostics] = perceiveCoarseProbabilityCloud(frame,
 % perceiveCoarseProbabilityCloud: Run the fast pillar-only perception path
 % and return a sparse semantic cloud with XYZ statistics and an XY marginal. Curb and marking
 % decisions are made on ground cells, pole decisions on vertical columns,
-% and Mississippi curb geometry and hit counts use measured face returns.
+% and measured face returns supply the Downtown and Mississippi curb geometry.
 %
 % Input:
 %   frame: organized point-cloud struct with x, y, z, and optional scalar
@@ -11,7 +11,7 @@ function [probabilityCloud, diagnostics] = perceiveCoarseProbabilityCloud(frame,
 %
 % Output:
 %   probabilityCloud: sparse 2D semantic NDT probability cloud
-%   diagnostics: coarse cell maps and, for Mississippi curbs, original face-return indices
+%   diagnostics: coarse cell maps and, for curb-face profiles, original face-return indices
     if nargin < 2 || isempty(cfg)
         cfg = perceptionConfig();
     end
