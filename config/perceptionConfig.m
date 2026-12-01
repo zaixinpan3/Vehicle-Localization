@@ -54,12 +54,11 @@ function cfg = perceptionConfig(dataset, executionMode)
     end
     cfg.downtownCandidates = downtownCandidateConfig(spacing,cfg.downtownStructure);
     if dataset=="kitti"
-        % Require tall observed support in the seed and a narrow pooled XY
-        % residual around its axis. Do not expand seeds into adjacent cells.
-        cfg.offGroundFeatures.pillarStatistics.poleMinimumHeight = 1.5;
-        cfg.downtownCandidates.structuralHaloMeters = 0;
-        cfg.downtownCandidates.poleDistributionGate.minimumVerticalVarianceFraction = 0.97;
-        cfg.downtownCandidates.poleDistributionGate.maximumRadialVariance = 0.08^2;
+        % Retain partial shaft observations and adjacent support cells that
+        % pass the same pooled verticality and radial-spread checks.
+        cfg.offGroundFeatures.pillarStatistics.poleMinimumHeight = 1.0;
+        cfg.downtownCandidates.poleDistributionGate.minimumVerticalVarianceFraction = 0.95;
+        cfg.downtownCandidates.poleDistributionGate.maximumRadialVariance = 0.12^2;
     end
     cfg.groundSegmentation.groundSeedMaxZ = cfg.groundSegmentation.slopeGridPriorHeight;
     cfg.facadeSurface.trafficSignIntensityThreshold = cfg.offGroundFeatures.trafficSignIntensityThreshold;
