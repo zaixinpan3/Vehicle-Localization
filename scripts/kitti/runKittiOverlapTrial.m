@@ -1,13 +1,10 @@
 function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder)
 % runKittiOverlapTrial Known-map transfer trial on a KITTI Raw sync drive.
 % Odd zero-based scans build a fixed map using OXTS reference poses; even
-% scans are queries. Runtime accepts LiDAR, OXTS body inertial outputs and one
-% initial pose/tilt only. No navigation velocity, later pose, GNSS correction,
-% steering or wheel-speed measurement enters the observer. This tests the
-% global branch, not the vehicle-specific lateral observer or KITTI odometry.
-% Numerical outputs stay in memory; only small summaries and figures persist.
-% Optional estimate/trial outputs support paired in-memory validation; the
-% trial reference is scoring data and never crosses the estimator boundary.
+% scans are queries. The global observer uses LiDAR, OXTS forward/left speed
+% and inertial outputs. A synthetic GNSS pose at the OXTS origin is drawn
+% from the reference plus independent Gaussian errors at each query epoch.
+% The original OXTS pose supplies the initial pose, map and scoring reference.
     setupVehicleLocalization();if ~isfolder(outputFolder),mkdir(outputFolder);end
     packetFiles=dir(fullfile(datasetFolder,'oxts','data','*.txt'));
     assert(numel(packetFiles)>=4,'VehicleLocalization:MissingKittiData','Require KITTI Raw OXTS and LiDAR files.');
@@ -51,11 +48,13 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
     end
     map=localizationSupport.projectSemanticProbabilityCloud(temporalMapToProbabilityCloud(buildSlidingWindowMap(observations,mapCfg)),2);
     mappingSeconds=toc(timer);clear observations;
-    % Only these named inertial columns cross into runtime preparation.
+    % vf and vl are horizontal velocities in forward/left coordinates.
     sensors=struct('time',t(query)-t(query(1)),'bodyAcceleration',packets(query,12:14), ...
-        'bodyAngularRate',packets(query,18:20));
+        'bodyAngularRate',packets(query,18:20),'velocity',packets(query,9:10));
     initial=struct('pose',reference(query(1),1:3), ...
-        'tilt',packets(query(1),4:5),'velocity',[0,0]);
+        'tilt',packets(query(1),4:5),'velocity',sensors.velocity(1,:));
+    initial.velocity(~isfinite(initial.velocity))=0;
+    worldVelocity=rotation(initial.pose(3))*initial.velocity.';
     [h,l,tilt]=motionInputs(sensors,initial.tilt);
     p=perceptionConfig("KITTI");
     sources=cell(numel(query),1);timer=tic;
@@ -65,22 +64,16 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
         if mod(j,20)==0 || j==numel(query),fprintf('KITTI query perception %d/%d\n',j,numel(query));end
     end
     perceptionSeconds=toc(timer);
-    % Re-synthesize the kinematic global observer for explicitly declared
-    % transfer-trial assumptions. Design revisions used this development drive;
-    % no navigation reference series enters prediction or innovations.
     cfg=mncavFullObserverConfig();cfg.kind="kitti-global-overlap-transfer-trial";
     cfg.gnss.outputPoint=struct('bodyOffset',[0;0],'bodyCovariance',zeros(2), ...
         'headingStdRad',0,'identifier',"coincident-output-points");
     [design,cfg]=synthesizeMncavInvariantDesign(cfg);
-    cfg.initialState=[initial.pose(1);0;0;initial.pose(2);0;0;initial.pose(3)];
+    cfg.initialState=[initial.pose(1);worldVelocity(1);0;initial.pose(2);worldVelocity(2);0;initial.pose(3)];
     data=struct('highRate',h,'lidarOverlap',struct('map',map,'sources',{sources}, ...
         'valid',true(numel(query),1),'config',overlapGradientConfig()));
+    [data.gnss,gnssModel]=syntheticGnss(reference(query,1:3),sensors.time);
     timer=tic;estimate=runFullLocalizationObserver(data,cfg,LateralInputs=l);observerSeconds=toc(timer);
     trial=struct('data',data,'lateral',l,'config',cfg,'reference',reference(query,1:3));
-    poisoned=data;poisoned.highRate.longitudinalSpeed(:)=1e8;poisonedLateral=l;poisonedLateral.lateralVelocity(:)=-1e8;
-    isolated=runFullLocalizationObserver(poisoned,cfg,LateralInputs=poisonedLateral);
-    velocityIsolationDifference=max(abs(isolated.z-estimate.z),[],'all');
-    assert(velocityIsolationDifference==0,'VehicleLocalization:KittiVelocityLeakage','Withdrawn velocity payload changed a state.');
     errors=estimate.pose-reference(query,1:3);errors(:,3)=atan2(sin(errors(:,3)),cos(errors(:,3)));
     distance=hypot(errors(:,1),errors(:,2));tracking=sensors.time>=2;
     metrics=table(["all";"after_2s"],[numel(query);nnz(tracking)], ...
@@ -96,10 +89,10 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
         'mappingSeconds',mappingSeconds,'perceptionSeconds',perceptionSeconds,'observerSeconds',observerSeconds, ...
         'mapComponents',map.components.numComponents,'mappingFeatureCounts',sum(counts,1), ...
         'featureNames',names,'reference',"KITTI OXTS GPS/INS at the IMU origin; not independent absolute truth", ...
-        'runtimeInputs',"LiDAR and OXTS ax/ay/az, wx/wy/wz; one initial pose and tilt; initial velocity zero", ...
-        'navigationVelocityUsed',false,'referenceUsedAfterInitialization',false,'wheelSpeedUsed',false,'steeringUsed',false, ...
+        'runtimeInputs',"LiDAR, OXTS vf/vl and body IMU, synthetic GNSS position and heading; recorded initial pose and tilt", ...
+        'navigationVelocityUsed',true,'referenceUsedForSyntheticGnss',true,'cleanPoseFeedbackUsed',false,'wheelSpeedUsed',false,'steeringUsed',false, ...
         'bodyVelocityValid',estimate.diagnostics.packetCounts.bodyVelocityValid, ...
-        'withdrawnVelocityStateDifference',velocityIsolationDifference, ...
+        'syntheticGnss',gnssModel,'gnssPoseUpdates',nnz(estimate.diagnostics.gnssPoseValid), ...
         'lidarAvailable',nnz(estimate.diagnostics.lidarOverlap.available),'singleFrameSources',true, ...
         'deskew',"Disabled for map and queries; motion distortion remains", ...
         'clock',"Synchronized packet/frame indices on the native OXTS timestamps; queries at approximately 5 Hz", ...
@@ -152,7 +145,7 @@ function R=tiltRotation(roll,pitch)
 end
 
 function [h,l,tilt]=motionInputs(sensors,initialTilt)
-% This boundary contains no navigation pose, orientation or velocity series.
+% Resolve planar motion at the OXTS origin.
     t=sensors.time;n=numel(t);tilt=zeros(n,2);tilt(1,:)=initialTilt;rate=zeros(n,1);acc=zeros(n,2);
     for k=1:n
         if k>1
@@ -164,9 +157,24 @@ function [h,l,tilt]=motionInputs(sensors,initialTilt)
         rate(k)=(sin(phi)*w(2)+cos(phi)*w(3))/cos(theta);
         a=tiltRotation(phi,theta)*sensors.bodyAcceleration(k,:).';acc(k,:)=a(1:2).';
     end
-    h=struct('time',t,'longitudinalSpeed',nan(n,1),'bodyVelocityValid',false(n,1), ...
+    h=struct('time',t,'longitudinalSpeed',sensors.velocity(:,1),'bodyVelocityValid',isfinite(sensors.velocity), ...
         'longitudinalAcceleration',acc(:,1),'lateralAcceleration',acc(:,2),'yawRate',rate);
-    % No wheel/lateral direction measurement: withdraw that channel explicitly.
-    l=struct('time',t,'lateralVelocity',nan(n,1),'velocityValid',false(n,1), ...
+    l=struct('time',t,'lateralVelocity',sensors.velocity(:,2),'velocityValid',isfinite(sensors.velocity(:,2)), ...
         'yawRate',rate,'yawRateValid',isfinite(rate));
+end
+
+function [packet,model]=syntheticGnss(reference,time)
+% Use the project simulation priors. The private stream leaves perception RNG untouched.
+    sensors=mncavSensorConfig();
+    model=struct('source',"OXTS reference plus simulated noise at each query epoch", ...
+        'distribution',"independent zero-mean Gaussian per axis, heading and epoch", ...
+        'positionStdPerAxisM',sensors.referenceGnssIns.positionErrorSimulationPriorM, ...
+        'headingStdRad',sensors.referenceGnssIns.headingErrorSimulationPriorRad, ...
+        'generator',"mt19937ar",'seed',20261201);
+    stream=RandStream(char(model.generator),'Seed',model.seed);
+    position=reference(:,1:2)+model.positionStdPerAxisM*randn(stream,numel(time),2);
+    yaw=reference(:,3)+model.headingStdRad*randn(stream,numel(time),1);
+    packet=struct('time',time,'valid',all(isfinite(reference),2),'delay',0, ...
+        'position',position,'heading',atan2(sin(yaw),cos(yaw)), ...
+        'headingStdRad',repmat(model.headingStdRad,numel(time),1));
 end
