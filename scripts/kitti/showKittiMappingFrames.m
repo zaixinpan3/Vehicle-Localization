@@ -22,6 +22,9 @@ function fig=showKittiMappingFrames(datasetFolder)
     end
     axis(ax,'equal');xlim(ax,[-25 35]);ylim(ax,[-23 23]);zlim(ax,[-4 9]);view(ax,[-80 43]);
     xlabel(ax,'Forward (m)');ylabel(ax,'Left (m)');zlabel(ax,'Up (m)');
+    frameLabel=uicontrol(fig,'Style','text','Units','normalized', ...
+        'Position',[.02 .027 .35 .047],'BackgroundColor',fig.Color, ...
+        'ForegroundColor','white','FontWeight','bold','HorizontalAlignment','left');
     prev=uicontrol(fig,'Style','pushbutton','String','Previous','Units','normalized', ...
         'Position',[.38 .027 .11 .052],'Callback',@(~,~)step(-1));
     next=uicontrol(fig,'Style','pushbutton','String','Next frame  >','Units','normalized', ...
@@ -32,9 +35,14 @@ function fig=showKittiMappingFrames(datasetFolder)
         'Position',[.78 .027 .10 .052],'Callback',@(~,~)rotate3d(fig,'on'));
     cursor=datacursormode(fig);
     cursor.SnapToDataVertex='on';
-    cursor.UpdateFcn=@(~,event)cellstr(compose('%s = %.4f m',["X";"Y";"Z"],event.Position(:)));
+    cursor.UpdateFcn=@pointTip;
     set([raw;handles(:)],'HitTest','on','PickableParts','visible');
     update();datacursormode(fig,'on');figure(fig);
+
+    function lines=pointTip(~,event)
+        lines=[{sprintf('Raw frame %010d',ids(index))}; ...
+            cellstr(compose('%s = %.4f m',["X";"Y";"Z"],event.Position(:)))];
+    end
 
     function [points,masks]=readFrame(k)
         packet=readmatrix(fullfile(datasetFolder,'oxts','data',sprintf('%010d.txt',ids(k))));
@@ -73,6 +81,7 @@ function fig=showKittiMappingFrames(datasetFolder)
         end
         legend(ax,handles,labels,'Location','northeast','TextColor','white','Color',[.06 .07 .09]);
         title(ax,sprintf('KITTI  |  Mapping scan %010d  |  %d / %d',ids(index),index,numel(ids)),'Color','white');
+        frameLabel.String=sprintf('Raw frame %010d   |   Map %d / %d',ids(index),index,numel(ids));
         enableButtons();drawnow;
     end
 end
