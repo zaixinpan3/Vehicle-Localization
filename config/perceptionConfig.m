@@ -44,6 +44,14 @@ function cfg = perceptionConfig(dataset, executionMode)
         case {"kitti","nuscenes"}
             cfg.groundFeatures.curb.extractionHeightStepMinMeters = 0.035;
             if dataset=="nuscenes", cfg.groundSegmentation.slopeGridPriorHeight=0.01; end
+            if dataset == "kitti" && cfg.executionMode == "offline"
+                % Partially visible shafts can have just one return per height layer.
+                cfg.downtownStructure.pointShape.minHeightMeters = 1.2;
+                cfg.downtownStructure.exposedShaftMinimumPoints = 16;
+                cfg.downtownStructure.slice.minimumCandidateLayers = 3;
+                cfg.downtownStructure.slice.minimumLayerPoints = 1;
+                cfg.downtownStructure.candidate.poleCoreMinRunLayerThreshold = 3;
+            end
         case "locsp"
             values = jsondecode(fileread(fullfile(fileparts(mfilename("fullpath")), "locspCalibration.json")));
             cfg.voxel.exclusionHalfSize = 0; % Already removed in base-link axes.
