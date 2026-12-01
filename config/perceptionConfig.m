@@ -53,6 +53,14 @@ function cfg = perceptionConfig(dataset, executionMode)
             cfg.downtownCurb.bendStep.minStep = values.curbStepMinM;
     end
     cfg.downtownCandidates = downtownCandidateConfig(spacing,cfg.downtownStructure);
+    if dataset=="kitti"
+        % Require tall observed support in the seed and a narrow pooled XY
+        % residual around its axis. Do not expand seeds into adjacent cells.
+        cfg.offGroundFeatures.pillarStatistics.poleMinimumHeight = 1.5;
+        cfg.downtownCandidates.structuralHaloMeters = 0;
+        cfg.downtownCandidates.poleDistributionGate.minimumVerticalVarianceFraction = 0.97;
+        cfg.downtownCandidates.poleDistributionGate.maximumRadialVariance = 0.08^2;
+    end
     cfg.groundSegmentation.groundSeedMaxZ = cfg.groundSegmentation.slopeGridPriorHeight;
     cfg.facadeSurface.trafficSignIntensityThreshold = cfg.offGroundFeatures.trafficSignIntensityThreshold;
 end
