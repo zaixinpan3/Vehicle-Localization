@@ -20,7 +20,7 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
     lidarStamps=string(readlines(fullfile(datasetFolder,'velodyne_points','timestamps.txt')));lidarStamps(lidarStamps=="")=[];
     lidarTimes=datetime(lidarStamps,'InputFormat','yyyy-MM-dd HH:mm:ss.SSSSSSSSS');
     packetOffset=seconds(times(ids+1)-lidarTimes(ids+1));
-    calibration=readCalibration(fullfile(fileparts(datasetFolder),'calib_imu_to_velo.txt'));
+    calibration=readKittiCalibration(fullfile(fileparts(datasetFolder),'calib_imu_to_velo.txt'));
     imuFromVelo=inv(calibration);reference=referencePoses(packets);
     training=find(mod(ids,2)==1);query=find(mod(ids,2)==0);
     p=perceptionConfig("KITTI","offline");names=p.featureNames;
@@ -30,10 +30,10 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
         'frameCalibration',p.frameCalibration,'pointsByFeatureFrame',{cell(numel(names),numel(training))});
     timer=tic;counts=zeros(numel(training),numel(names));
     for j=1:numel(training)
-        k=training(j);xyz=readScan(datasetFolder,ids(k),imuFromVelo);
+        k=training(j);xyz=readKittiScan(datasetFolder,ids(k),imuFromVelo);
         % Mapping may use all reference attitude; query attitude is reconstructed
         % separately from gyros after a single initial tilt below.
-        Rtilt=tiltRotation(packets(k,4),packets(k,5));level=xyz*Rtilt.';
+        Rtilt=kittiTiltRotation(packets(k,4),packets(k,5));level=xyz*Rtilt.';
         perception=perceiveFrame(asFrame(level),p);R=rotation(reference(k,3));
         globalXYZ=[level(:,1:2)*R.'+reference(k,1:2),level(:,3)+reference(k,4)];
         for c=1:numel(names)
@@ -59,8 +59,8 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
     p=perceptionConfig("KITTI");
     sources=cell(numel(query),1);timer=tic;
     for j=1:numel(query)
-        xyz=readScan(datasetFolder,ids(query(j)),imuFromVelo);
-        sources{j}=perceiveCoarseProbabilityCloud(asFrame(xyz*tiltRotation(tilt(j,1),tilt(j,2)).'),p);
+        xyz=readKittiScan(datasetFolder,ids(query(j)),imuFromVelo);
+        sources{j}=perceiveCoarseProbabilityCloud(asFrame(xyz*kittiTiltRotation(tilt(j,1),tilt(j,2)).'),p);
         if mod(j,20)==0 || j==numel(query),fprintf('KITTI query perception %d/%d\n',j,numel(query));end
     end
     perceptionSeconds=toc(timer);
@@ -114,21 +114,10 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
     exportgraphics(fig,fullfile(outputFolder,'trajectory.png'),BackgroundColor="white");close(fig);disp(metrics);
 end
 
-function T=readCalibration(path)
-    lines=string(readlines(path));r=sscanf(extractAfter(lines(startsWith(lines,'R:')),'R:'),'%f');
-    t=sscanf(extractAfter(lines(startsWith(lines,'T:')),'T:'),'%f');T=[reshape(r,3,3).',t;0,0,0,1];
-end
-
 function ref=referencePoses(p)
     scale=cosd(p(1,1));radius=6378137;
     xy=[scale*radius*deg2rad(p(:,2)),scale*radius*log(tan(deg2rad(90+p(:,1))/2))];
     ref=[xy-xy(1,:),p(:,6),p(:,3)-p(1,3)];
-end
-
-function xyz=readScan(folder,id,T)
-    path=fullfile(folder,'velodyne_points','data',sprintf('%010d.bin',id));f=fopen(path,'rb');
-    assert(f>=0,'VehicleLocalization:MissingKittiScan','Missing scan %s.',path);cleanup=onCleanup(@()fclose(f));
-    raw=fread(f,[4,Inf],'single=>double').';xyz=raw(:,1:3)*T(1:3,1:3).'+T(1:3,4).';
 end
 
 function frame=asFrame(xyz)
@@ -137,11 +126,6 @@ end
 
 function R=rotation(yaw)
     R=[cos(yaw),-sin(yaw);sin(yaw),cos(yaw)];
-end
-
-function R=tiltRotation(roll,pitch)
-    Rx=[1,0,0;0,cos(roll),-sin(roll);0,sin(roll),cos(roll)];
-    Ry=[cos(pitch),0,sin(pitch);0,1,0;-sin(pitch),0,cos(pitch)];R=Ry*Rx;
 end
 
 function [h,l,tilt]=motionInputs(sensors,initialTilt)
@@ -155,7 +139,7 @@ function [h,l,tilt]=motionInputs(sensors,initialTilt)
         end
         phi=tilt(k,1);theta=tilt(k,2);w=sensors.bodyAngularRate(k,:);
         rate(k)=(sin(phi)*w(2)+cos(phi)*w(3))/cos(theta);
-        a=tiltRotation(phi,theta)*sensors.bodyAcceleration(k,:).';acc(k,:)=a(1:2).';
+        a=kittiTiltRotation(phi,theta)*sensors.bodyAcceleration(k,:).';acc(k,:)=a(1:2).';
     end
     h=struct('time',t,'longitudinalSpeed',sensors.velocity(:,1),'bodyVelocityValid',isfinite(sensors.velocity), ...
         'longitudinalAcceleration',acc(:,1),'lateralAcceleration',acc(:,2),'yawRate',rate);
