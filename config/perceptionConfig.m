@@ -41,10 +41,12 @@ function cfg = perceptionConfig(dataset, executionMode)
         case "carla"
             cfg.frameCalibration = lidarFrameCalibrationConfig(dataset);
             cfg = carlaPerceptionProfile(cfg);
-        case {"kitti","nuscenes"}
+        case "nuscenes"
             cfg.groundFeatures.curb.extractionHeightStepMinMeters = 0.035;
-            if dataset=="nuscenes", cfg.groundSegmentation.slopeGridPriorHeight=0.01; end
-            if dataset == "kitti" && cfg.executionMode == "offline"
+            cfg.groundSegmentation.slopeGridPriorHeight = 0.01;
+        case "kitti"
+            cfg.featureNames = ["pole","facade"];
+            if cfg.executionMode == "offline"
                 % Partially visible shafts can have just one return per height layer.
                 cfg.downtownStructure.pointShape.minHeightMeters = 1.2;
                 cfg.downtownStructure.exposedShaftMinimumPoints = 16;

@@ -21,9 +21,10 @@ classdef perceptionFeatureSelectionTest < matlab.unittest.TestCase
             for mode=["coarseProbabilityCloud","offline"]
                 kitti=perceptionConfig("KITTI",mode);
                 nuscenes=perceptionConfig("nuScenes",mode);
+                testCase.verifyEqual(kitti.featureNames,["pole","facade"]);
+                testCase.verifyEqual(nuscenes.featureNames,["curb","pole","facade"]);
                 for cfg={kitti,nuscenes}
                     profile=cfg{1};
-                    testCase.verifyEqual(profile.featureNames,["curb","pole","facade"]);
                     testCase.verifyEqual(profile.frameCalibration,lidarFrameCalibrationConfig());
                     testCase.verifyEqual(profile.voxel.voxelSize,[.3 .3]);
                     testCase.verifyEqual(profile.downtownCandidates.curbExtensionMeters,16);
@@ -32,7 +33,6 @@ classdef perceptionFeatureSelectionTest < matlab.unittest.TestCase
                 end
                 testCase.verifyEqual(kitti.groundSegmentation.slopeGridPriorHeight,-1.44);
                 testCase.verifyEqual(nuscenes.groundSegmentation.slopeGridPriorHeight,.01);
-                testCase.verifyEqual(kitti.groundFeatures.curb.extractionHeightStepMinMeters,.035);
                 testCase.verifyEqual(nuscenes.groundFeatures.curb.extractionHeightStepMinMeters,.035);
             end
         end

@@ -16,9 +16,9 @@ function fig=showKittiMappingFrames(datasetFolder)
     ax=axes(fig,'Position',[.06 .15 .90 .77]);
     pcshow(xyz,[.39 .44 .50],'Parent',ax,'MarkerSize',7,'VerticalAxis','Z','VerticalAxisDir','Up');
     raw=findobj(ax,'Type','scatter');assert(isscalar(raw),'Expected one raw point-cloud plot.');
-    hold(ax,'on'); colors=[1 .48 .05;1 .16 .70;.04 .84 .81]; handles=gobjects(size(names));
+    hold(ax,'on'); colors=struct('pole',[1 .16 .70],'facade',[.04 .84 .81]); handles=gobjects(size(names));
     for c=1:numel(names)
-        handles(c)=scatter3(ax,NaN,NaN,NaN,13,colors(c,:),'filled');
+        handles(c)=scatter3(ax,NaN,NaN,NaN,13,colors.(names(c)),'filled');
     end
     axis(ax,'equal');xlim(ax,[-25 35]);ylim(ax,[-23 23]);zlim(ax,[-4 9]);view(ax,[-80 43]);
     xlabel(ax,'Forward (m)');ylabel(ax,'Left (m)');zlabel(ax,'Up (m)');
