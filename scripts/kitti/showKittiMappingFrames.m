@@ -26,7 +26,15 @@ function fig=showKittiMappingFrames(datasetFolder)
         'Position',[.38 .027 .11 .052],'Callback',@(~,~)step(-1));
     next=uicontrol(fig,'Style','pushbutton','String','Next frame  >','Units','normalized', ...
         'Position',[.50 .027 .13 .052],'Callback',@(~,~)step(1));
-    rotate3d(fig,'on');update();figure(fig);
+    uicontrol(fig,'Style','pushbutton','String','Pick XYZ','Units','normalized', ...
+        'Position',[.67 .027 .10 .052],'Callback',@(~,~)datacursormode(fig,'on'));
+    uicontrol(fig,'Style','pushbutton','String','Rotate','Units','normalized', ...
+        'Position',[.78 .027 .10 .052],'Callback',@(~,~)rotate3d(fig,'on'));
+    cursor=datacursormode(fig);
+    cursor.SnapToDataVertex='on';
+    cursor.UpdateFcn=@(~,event)cellstr(compose('%s = %.4f m',["X";"Y";"Z"],event.Position(:)));
+    set([raw;handles(:)],'HitTest','on','PickableParts','visible');
+    update();datacursormode(fig,'on');figure(fig);
 
     function [points,masks]=readFrame(k)
         packet=readmatrix(fullfile(datasetFolder,'oxts','data',sprintf('%010d.txt',ids(k))));
@@ -54,6 +62,8 @@ function fig=showKittiMappingFrames(datasetFolder)
     end
 
     function update()
+        removeAllDataCursors(cursor);
+        raw.PointCloud=pointCloud(xyz);
         set(raw,'XData',xyz(:,1),'YData',xyz(:,2),'ZData',xyz(:,3),'CData',[.39 .44 .50]);
         labels=strings(size(names));
         for c=1:numel(names)
