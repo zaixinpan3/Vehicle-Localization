@@ -6,7 +6,6 @@ function fig=showKittiMappingFrames(datasetFolder)
     end
     packets=dir(fullfile(datasetFolder,'oxts','data','*.txt'));
     ids=sort(str2double(erase(string({packets.name}),'.txt')));
-    ids=ids(mod(ids,2)==1);
     assert(~isempty(ids),'No mapping acquisitions in this KITTI drive.');
     transform=inv(readKittiCalibration(fullfile(fileparts(datasetFolder),'calib_imu_to_velo.txt')));
     cfg=perceptionConfig("KITTI","offline");names=cfg.featureNames;

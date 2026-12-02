@@ -1,9 +1,9 @@
 function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder)
-% runKittiOverlapTrial Known-map transfer trial on a KITTI Raw sync drive.
-% Odd zero-based scans build a fixed map using OXTS reference poses; even
-% scans are queries. The global observer uses LiDAR, OXTS forward/left speed
-% and inertial outputs. A synthetic GNSS pose at the OXTS origin is drawn
-% from the reference plus independent Gaussian errors at each query epoch.
+% runKittiOverlapTrial Same-drive, same-scan evaluation on a KITTI Raw drive.
+% The map uses every synchronized scan at its recorded OXTS pose. Localization
+% processes the same scans in order with LiDAR, OXTS forward/left speed and
+% inertial outputs. Each synthetic GNSS pose at the OXTS origin is drawn
+% from the reference plus independent Gaussian errors at that epoch.
 % The original OXTS pose supplies the initial pose, map and scoring reference.
     setupVehicleLocalization();if ~isfolder(outputFolder),mkdir(outputFolder);end
     packetFiles=dir(fullfile(datasetFolder,'oxts','data','*.txt'));
@@ -22,20 +22,20 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
     packetOffset=seconds(times(ids+1)-lidarTimes(ids+1));
     calibration=readKittiCalibration(fullfile(fileparts(datasetFolder),'calib_imu_to_velo.txt'));
     imuFromVelo=inv(calibration);reference=referencePoses(packets);
-    training=find(mod(ids,2)==1);query=find(mod(ids,2)==0);
+    n=numel(ids);
     p=perceptionConfig("KITTI","offline");names=p.featureNames;
     mapCfg=featureMapBuildConfig();mapCfg.frameCalibration=p.frameCalibration;mapCfg.featureNames=names;
     mapCfg.temporalMap.frameCalibration=p.frameCalibration;mapCfg.logEnabled=false;
-    observations=struct('featureNames',names,'frameIndices',ids(training).', ...
-        'frameCalibration',p.frameCalibration,'pointsByFeatureFrame',{cell(numel(names),numel(training))});
-    timer=tic;counts=zeros(numel(training),numel(names));
-    for j=1:numel(training)
-        k=training(j);xyz=readKittiScan(datasetFolder,ids(k),imuFromVelo);
+    observations=struct('featureNames',names,'frameIndices',ids.', ...
+        'frameCalibration',p.frameCalibration,'pointsByFeatureFrame',{cell(numel(names),n)});
+    timer=tic;counts=zeros(n,numel(names));
+    for j=1:n
+        xyz=readKittiScan(datasetFolder,ids(j),imuFromVelo);
         % Mapping may use all reference attitude; query attitude is reconstructed
         % separately from gyros after a single initial tilt below.
-        Rtilt=kittiTiltRotation(packets(k,4),packets(k,5));level=xyz*Rtilt.';
-        perception=perceiveFrame(asFrame(level),p);R=rotation(reference(k,3));
-        globalXYZ=[level(:,1:2)*R.'+reference(k,1:2),level(:,3)+reference(k,4)];
+        Rtilt=kittiTiltRotation(packets(j,4),packets(j,5));level=xyz*Rtilt.';
+        perception=perceiveFrame(asFrame(level),p);R=rotation(reference(j,3));
+        globalXYZ=[level(:,1:2)*R.'+reference(j,1:2),level(:,3)+reference(j,4)];
         for c=1:numel(names)
             points=globalXYZ(logical(perception.featureMasks.(names(c))),:);counts(j,c)=size(points,1);
             if ~isempty(points)
@@ -44,24 +44,24 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
             end
             observations.pointsByFeatureFrame{c,j}=points;
         end
-        if mod(j,20)==0 || j==numel(training),fprintf('KITTI mapping %d/%d\n',j,numel(training));end
+        if mod(j,20)==0 || j==n,fprintf('KITTI mapping %d/%d\n',j,n);end
     end
     map=localizationSupport.projectSemanticProbabilityCloud(temporalMapToProbabilityCloud(buildSlidingWindowMap(observations,mapCfg)),2);
     mappingSeconds=toc(timer);clear observations;
     % vf and vl are horizontal velocities in forward/left coordinates.
-    sensors=struct('time',t(query)-t(query(1)),'bodyAcceleration',packets(query,12:14), ...
-        'bodyAngularRate',packets(query,18:20),'velocity',packets(query,9:10));
-    initial=struct('pose',reference(query(1),1:3), ...
-        'tilt',packets(query(1),4:5),'velocity',sensors.velocity(1,:));
+    sensors=struct('time',t-t(1),'bodyAcceleration',packets(:,12:14), ...
+        'bodyAngularRate',packets(:,18:20),'velocity',packets(:,9:10));
+    initial=struct('pose',reference(1,1:3), ...
+        'tilt',packets(1,4:5),'velocity',sensors.velocity(1,:));
     initial.velocity(~isfinite(initial.velocity))=0;
     worldVelocity=rotation(initial.pose(3))*initial.velocity.';
     [h,l,tilt]=motionInputs(sensors,initial.tilt);
     p=perceptionConfig("KITTI");
-    sources=cell(numel(query),1);timer=tic;
-    for j=1:numel(query)
-        xyz=readKittiScan(datasetFolder,ids(query(j)),imuFromVelo);
+    sources=cell(n,1);timer=tic;
+    for j=1:n
+        xyz=readKittiScan(datasetFolder,ids(j),imuFromVelo);
         sources{j}=perceiveCoarseProbabilityCloud(asFrame(xyz*kittiTiltRotation(tilt(j,1),tilt(j,2)).'),p);
-        if mod(j,20)==0 || j==numel(query),fprintf('KITTI query perception %d/%d\n',j,numel(query));end
+        if mod(j,20)==0 || j==n,fprintf('KITTI query perception %d/%d\n',j,n);end
     end
     perceptionSeconds=toc(timer);
     cfg=mncavFullObserverConfig();cfg.kind="kitti-global-overlap-transfer-trial";
@@ -70,13 +70,13 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
     [design,cfg]=synthesizeMncavInvariantDesign(cfg);
     cfg.initialState=[initial.pose(1);worldVelocity(1);0;initial.pose(2);worldVelocity(2);0;initial.pose(3)];
     data=struct('highRate',h,'lidarOverlap',struct('map',map,'sources',{sources}, ...
-        'valid',true(numel(query),1),'config',overlapGradientConfig()));
-    [data.gnss,gnssModel]=syntheticGnss(reference(query,1:3),sensors.time);
+        'valid',true(n,1),'config',overlapGradientConfig()));
+    [data.gnss,gnssModel]=syntheticGnss(reference(:,1:3),sensors.time);
     timer=tic;estimate=runFullLocalizationObserver(data,cfg,LateralInputs=l);observerSeconds=toc(timer);
-    trial=struct('data',data,'lateral',l,'config',cfg,'reference',reference(query,1:3));
-    errors=estimate.pose-reference(query,1:3);errors(:,3)=atan2(sin(errors(:,3)),cos(errors(:,3)));
+    trial=struct('data',data,'lateral',l,'config',cfg,'reference',reference(:,1:3));
+    errors=estimate.pose-reference(:,1:3);errors(:,3)=atan2(sin(errors(:,3)),cos(errors(:,3)));
     distance=hypot(errors(:,1),errors(:,2));tracking=sensors.time>=2;
-    metrics=table(["all";"after_2s"],[numel(query);nnz(tracking)], ...
+    metrics=table(["all";"after_2s"],[n;nnz(tracking)], ...
         [sqrt(mean(distance.^2));sqrt(mean(distance(tracking).^2))], ...
         [median(distance);median(distance(tracking))], ...
         [prctile(distance,95);prctile(distance(tracking),95)], ...
@@ -84,8 +84,9 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
         rad2deg([sqrt(mean(errors(:,3).^2));sqrt(mean(errors(tracking,3).^2))]), ...
         'VariableNames',{'window','frames','position_rmse_m','position_median_m','position_p95_m','position_max_m','heading_rmse_deg'});
     writetable(metrics,fullfile(outputFolder,'metrics.csv'));
-    report=struct('datasetFolder',string(datasetFolder),'trainingFrames',ids(training).', ...
-        'queryFrames',ids(query).','trainingQueryOverlap',numel(intersect(ids(training),ids(query))), ...
+    report=struct('datasetFolder',string(datasetFolder),'trainingFrames',ids.', ...
+        'queryFrames',ids.','trainingQueryOverlap',n, ...
+        'evaluationProtocol',"Same drive and identical scans for mapping and localization", ...
         'mappingSeconds',mappingSeconds,'perceptionSeconds',perceptionSeconds,'observerSeconds',observerSeconds, ...
         'mapComponents',map.components.numComponents,'mappingFeatureCounts',sum(counts,1), ...
         'featureNames',names,'reference',"KITTI OXTS GPS/INS at the IMU origin; not independent absolute truth", ...
@@ -95,7 +96,7 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
         'syntheticGnss',gnssModel,'gnssPoseUpdates',nnz(estimate.diagnostics.gnssPoseValid), ...
         'lidarAvailable',nnz(estimate.diagnostics.lidarOverlap.available),'singleFrameSources',true, ...
         'deskew',"Disabled for map and queries; motion distortion remains", ...
-        'clock',"Synchronized packet/frame indices on the native OXTS timestamps; queries at approximately 5 Hz", ...
+        'clock',"Synchronized packet/frame indices on the native OXTS timestamps; one query per synchronized scan", ...
         'packetMinusLidarTimestampRangeS',[min(packetOffset),max(packetOffset)], ...
         'perceptionProfile',"KITTI "+strjoin(names," and ")+" profile in the leveled OXTS frame", ...
         'lateralObserverUsed',false,'bodyYawRateSource',"Tilt-compensated OXTS body gyros", ...
@@ -106,7 +107,7 @@ function [report,estimate,trial]=runKittiOverlapTrial(datasetFolder,outputFolder
         'actualOverlapOperatorLmiVerified',false,'sampledSystemCertified',false,'officialOdometryBenchmark',false);
     f=fopen(fullfile(outputFolder,'summary.json'),'w');fprintf(f,'%s\n',jsonencode(report,PrettyPrint=true));fclose(f);
     fig=figure('Visible','off','Color','white','Position',[100,100,900,700]);tiledlayout(2,1,TileSpacing="compact");nexttile;
-    plot(reference(query,1),reference(query,2),'k-',estimate.position(:,1),estimate.position(:,2),'b-');axis equal;axis tight;grid on;
+    plot(reference(:,1),reference(:,2),'k-',estimate.position(:,1),estimate.position(:,2),'b-');axis equal;axis tight;grid on;
     legend('OXTS reference','Overlap observer');xlabel('East (m)');ylabel('North (m)');
     nexttile;plot(sensors.time,distance);grid on;xlabel('Elapsed time (s)');ylabel('Position difference (m)');
     set(findall(fig,'Type','axes'),'Color','white','XColor','black','YColor','black','GridColor',[.7,.7,.7]);
