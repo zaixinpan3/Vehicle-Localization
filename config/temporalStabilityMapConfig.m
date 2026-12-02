@@ -12,8 +12,7 @@ function cfg = temporalStabilityMapConfig()
 end
 
 function p = parameters(name)
-    % minObservedBlocks gives full block weight. A supported candidate below
-    % that count receives observedBlockCount/minObservedBlocks of its mass.
+    % minObservedBlocks controls the posterior confirmation status.
     p = struct('classLabel',name, ...
         'representativeResolution',0.10,'referenceResolution',0.25, ...
         'tileSize',8.0,'tileOrigin',[-4 -4],'contextHalo',2.0, ...

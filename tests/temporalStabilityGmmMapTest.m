@@ -60,9 +60,9 @@ classdef temporalStabilityGmmMapTest < matlab.unittest.TestCase
             testCase.verifyEqual(map.layers.components.observedBlockCount,2);
             testCase.verifyTrue(map.layers.components.published);
             c=map.layers.components;
-            testCase.verifyEqual(map.layers.totalMass,c.referenceMass*c.repeatability,'AbsTol',1e-14);
+            testCase.verifyEqual(map.layers.totalMass,2*c.referenceMass*c.repeatability,'AbsTol',1e-14);
         end
-        function oneBlockContributesDiscountedMassEvenWithFavorablePrior(testCase)
+        function singleFrameContributesOneObservationEvenWithFavorablePrior(testCase)
             [p,x,l,b]=testCase.fixture(1); p.defaultParams.repeatabilityPrior=0.99;
             map=buildTemporalStabilityGmmMap(x,l,b,p);
             cloud=temporalMapToProbabilityCloud(map);
@@ -70,7 +70,7 @@ classdef temporalStabilityGmmMapTest < matlab.unittest.TestCase
             testCase.verifyEqual(map.layers.components.status,"unconfirmed");
             c=map.layers.components;
             testCase.verifyTrue(c.published);
-            testCase.verifyEqual(cloud.components.mass,c.referenceMass*c.repeatability/2,'AbsTol',1e-14);
+            testCase.verifyEqual(cloud.components.mass,c.referenceMass*c.repeatability,'AbsTol',1e-14);
             testCase.verifyGreaterThan(score,0);
             testCase.verifyEqual(score,testCase.cloudScores(cloud,[1 0]),'AbsTol',1e-14);
             testCase.verifyEqual(d.status,"valid");
@@ -134,7 +134,8 @@ classdef temporalStabilityGmmMapTest < matlab.unittest.TestCase
             testCase.verifyEqual(c.status,"unconfirmed");
             testCase.verifyLessThan(c.repeatability,0.5);
             testCase.verifyTrue(c.published);
-            testCase.verifyEqual(c.mass,c.referenceMass*c.repeatability/4,'AbsTol',1e-14);
+            testCase.verifyEqual(c.observedFrameCount,3);
+            testCase.verifyEqual(c.mass,3*c.referenceMass*c.repeatability,'AbsTol',1e-14);
             testCase.verifyEqual(map.layers.representativeBlockIds,repmat("1",5,1));
         end
         function unrelatedBlocksDoNotSupplyEvidence(testCase)
@@ -155,6 +156,20 @@ classdef temporalStabilityGmmMapTest < matlab.unittest.TestCase
             two=buildTemporalStabilityGmmMap(x,l,b,p); four=buildTemporalStabilityGmmMap(moreX,moreL,moreB,p);
             testCase.verifyEqual(two.layers.referenceMass,four.layers.referenceMass,'AbsTol',0);
             testCase.verifyGreaterThan(four.layers.componentRepeatability,two.layers.componentRepeatability);
+        end
+        function frameAgreementRespondsToCenterAndCovariance(testCase)
+            [p,x,l,b]=testCase.fixture(4);
+            baseline=buildTemporalStabilityGmmMap(x,l,b,p);
+            % Keep each frame centered at [1,0], change only the shaft orientation.
+            changed=x; idx=b==4; changed(idx,:)=[ones(nnz(idx),1),x(idx,1)-1];
+            rotated=buildTemporalStabilityGmmMap(changed,l,b,p);
+            shifted=x; shifted(idx,2)=.15;
+            offset=buildTemporalStabilityGmmMap(shifted,l,b,p);
+            c=baseline.layers.components;
+            testCase.verifyEqual(c.frameAgreement,1,'AbsTol',1e-12);
+            testCase.verifyEqual(c.mass/(c.referenceMass*c.repeatability),4,'AbsTol',1e-12);
+            testCase.verifyLessThan(rotated.layers.components.frameAgreement,.9);
+            testCase.verifyLessThan(offset.layers.components.frameAgreement,.9);
         end
         function splitMassLeavesQueriesAndExportedDensityUnchanged(testCase)
             [p,x,l,b]=testCase.fixture(3); map=buildTemporalStabilityGmmMap(x,l,b,p);

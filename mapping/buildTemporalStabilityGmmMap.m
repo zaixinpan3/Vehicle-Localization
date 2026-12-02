@@ -5,8 +5,10 @@ function map = buildTemporalStabilityGmmMap(points, labels, observations, cfg)
 % cfg.observationBlockSize and cfg.blockOriginFrame. Explicit blocks win.
 % q(A) prod_k q(H_k,mu_k,U_k) retains hypothesis/offset/mean dependence.
 % Tiles fit unique deterministic XY representatives including their halos.
-% Only owned support cells contribute reference mass. Positive block support
-% below confirmation discounts the field mass without changing the fitted posterior.
+% Owned cells supply reference area. Each distinct supporting frame contributes
+% mass in proportion to the common overlap of the per-frame XY Gaussians.
+% For an eligible component, mass = referenceArea * repeatability * N * A.
+% A is the integral of the geometric mean of its N normalized frame densities.
 % See research/repeated_observation_map_design.md for the fitting objective.
     if nargin < 4, cfg = temporalStabilityMapConfig(); end
     assert(isfield(cfg,'schemaVersion') && cfg.schemaVersion==2, ...
@@ -33,7 +35,7 @@ function map = buildTemporalStabilityGmmMap(points, labels, observations, cfg)
         'schemaVersion',2,'classLabels',classes,'sourcePointCount',size(points,1), ...
         'layers',[],'spatialDimension',size(points,2), ...
         'heightModel',"conditionalGaussianGivenXY",'coordinateFrame',"mapXY", ...
-        'fieldSemantics',"blockSupportWeightedRepeatabilityGaussianIntensity", ...
+        'fieldSemantics',"frameAgreementWeightedRepeatabilityGaussianIntensity", ...
         'coverageSemantics',"ownedFittingRegionsNotVisibility", ...
         'observationBlockPolicy',"explicitIdsOrFixedFrameGroups",'config',cfg);
     map.frameCalibration=validateLidarFrameCalibration(cfg.frameCalibration);
@@ -129,7 +131,7 @@ function layer=buildLayer(raw,frames,blocks,sources,sourceRows,name,p,cfg)
             [localBlocks,~,b]=unique(block(use));
             [fit,selection]=selectAndFit(xy(use,:)-center,b,bounds-[center center],p);
             [components,massCells,backgroundMass]=publishTile(fit,xy(use,:),core,center,tiles(t,:), ...
-                p,raw,provenance.localRows(localRows),cfg);
+                p,raw,frames,provenance.localRows(localRows),cfg);
             layer.components=[layer.components;components];
             tileResults{t}=struct('ownerTile',tiles(t,:),'coverage',[low high], ...
                 'observationBlockIds',provenance.uniqueBlockIds(localBlocks), ...
@@ -391,7 +393,7 @@ function score=predictiveScore(fit,x,b)
     score=mean(accumarray(group,likelihood,[],@mean));
 end
 
-function [components,cells,backgroundMass]=publishTile(fit,xy,core,center,tile,p,raw,groups,cfg)
+function [components,cells,backgroundMass]=publishTile(fit,xy,core,center,tile,p,raw,frames,groups,cfg)
     K=numel(fit.posterior); components=repmat(emptyComponent(),K,1);
     [cells,~,cellGroup]=unique(floor((xy(core,:)-p.tileOrigin)/p.referenceResolution),'rows');
     assignment=fit.gamma(core,:); allocation=zeros(size(cells,1),K+1);
@@ -403,6 +405,7 @@ function [components,cells,backgroundMass]=publishTile(fit,xy,core,center,tile,p
     allocation=allocation(:,2:end);
     referenceMass=sum(allocation,1)*p.referenceResolution^2;
     threshold=p.publishFalsePositiveCost/(p.publishFalsePositiveCost+p.publishFalseNegativeCost);
+    [frameXY,frame,representative]=frameSamples(raw,frames,groups,center,p);
     for k=1:K
         q=fit.posterior{k}; c=emptyComponent();
         c.id=string(tile(1))+":"+string(tile(2))+":"+string(k); c.ownerTile=tile;
@@ -414,13 +417,50 @@ function [components,cells,backgroundMass]=publishTile(fit,xy,core,center,tile,p
         c.referenceMass=referenceMass(k); c.status="variable";
         if c.observedBlockCount<p.minObservedBlocks, c.status="unconfirmed";
         elseif q.r>threshold && sum(q.count)>=p.minComponentPoints, c.status="repeatable"; end
+        [c.observedFrameCount,c.frameAgreement]=frameAgreement(frameXY,frame,fit.gamma(representative,k+1),p);
         [c.mass,c.published]=mappingSupport.publicationMass(c.referenceMass,c.repeatability, ...
-            c.observedBlockCount,p.minObservedBlocks,c.status);
+            c.observedFrameCount,c.frameAgreement,c.status);
         [c.meanXYZ,c.covarianceXYZ,c.heightAvailable,c.heightStatus]=conditionalHeight( ...
             raw,groups,fit.gamma(:,k+1),c.mean,c.covariance,p,cfg);
         c.blockEffectiveCounts=q.count; c.blockOffsetsStable=q.stable.locationMean-q.stable.mean.';
         c.referenceCellMass=allocation(:,k)*p.referenceResolution^2; components(k)=c;
     end
+end
+
+function [xy,frame,parent]=frameSamples(raw,frames,groups,center,p)
+% A block voxel can contain several frames. Keep one measured XY per frame
+% and voxel, inheriting the fitted block representative's responsibilities.
+    rows=vertcat(groups{:});
+    parent=repelem((1:numel(groups)).',cellfun(@numel,groups));
+    [~,~,frame]=unique(frames(rows)); xy=raw(rows,1:2);
+    voxel=floor((xy-p.tileOrigin)/p.representativeResolution);
+    voxelCenter=p.tileOrigin+(voxel+.5)*p.representativeResolution;
+    sorted=sortrows([frame,parent,sum((xy-voxelCenter).^2,2),xy],[1 2 3 4 5]);
+    take=[true;any(diff(sorted(:,1:2)),2)];
+    xy=sorted(take,4:5)-center; frame=sorted(take,1); parent=sorted(take,2);
+end
+
+function [n,agreement]=frameAgreement(x,frame,w,p)
+% Integral of the geometric mean of the supporting frame Gaussian densities.
+% Each frame has one vote. Work in tile-local XY to preserve precision.
+    support=accumarray(frame,w); active=support>=p.minBlockEffectiveCount;
+    n=nnz(active); agreement=double(n>0);
+    if n<2, return; end
+    take=active(frame); x=x(take,:); w=w(take);
+    index=cumsum(active); f=index(frame(take)); support=support(active);
+    average=@(value) accumarray(f,w.*value,[n,1])./support;
+    mu=[average(x(:,1)),average(x(:,2))]; dx=x-mu(f,:);
+    % Existing spatial variance floor also resolves singleton and collinear scans.
+    xx=average(dx(:,1).^2)+p.minCovarianceEigenvalue;
+    yy=average(dx(:,2).^2)+p.minCovarianceEigenvalue;
+    xy=average(dx(:,1).*dx(:,2)); determinant=xx.*yy-xy.^2;
+    ixx=yy./determinant; iyy=xx./determinant; ixy=-xy./determinant;
+    precision=[mean(ixx),mean(ixy);mean(ixy),mean(iyy)];
+    common=precision\[mean(ixx.*mu(:,1)+ixy.*mu(:,2));mean(ixy.*mu(:,1)+iyy.*mu(:,2))];
+    delta=mu-common.';
+    location=mean(ixx.*delta(:,1).^2+2*ixy.*delta(:,1).*delta(:,2)+iyy.*delta(:,2).^2);
+    shape=mean(log(determinant))+logDet(precision);
+    agreement=exp(-.5*(max(0,location)+max(0,shape)));
 end
 
 function [meanXYZ,covXYZ,available,status]=conditionalHeight(raw,groups,w,mu,Sigma,p,cfg)
@@ -458,7 +498,7 @@ function c=emptyComponent()
     c=struct('id',"",'ownerTile',[0 0],'mean',[0 0],'covariance',eye(2), ...
         'withinBlockCovariance',eye(2),'stableOffsetCovariance',eye(2), ...
         'referenceMeanCovariance',eye(2),'repeatability',0,'observedBlockCount',0, ...
-        'referenceMass',0,'mass',0,'status',"unconfirmed",'published',false, ...
+        'observedFrameCount',0,'frameAgreement',0,'referenceMass',0,'mass',0,'status',"unconfirmed",'published',false, ...
         'meanXYZ',[0 0 NaN],'covarianceXYZ',nan(3),'heightAvailable',false,'heightStatus',"missing", ...
         'blockEffectiveCounts',zeros(0,1),'blockOffsetsStable',zeros(0,2),'referenceCellMass',zeros(0,1));
 end

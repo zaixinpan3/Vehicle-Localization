@@ -41,7 +41,9 @@ function cloud = temporalMapToProbabilityCloud(map, batchIndex)
     total=sum(masses); weights=zeros(size(masses));
     if total>0, weights=masses/total; end
     weightSemantics="normalizedReferenceRepeatabilityMass";
-    if map.fieldSemantics=="blockSupportWeightedRepeatabilityGaussianIntensity"
+    if map.fieldSemantics=="frameAgreementWeightedRepeatabilityGaussianIntensity"
+        weightSemantics="normalizedFrameAgreementWeightedRepeatabilityMass";
+    elseif map.fieldSemantics=="blockSupportWeightedRepeatabilityGaussianIntensity"
         weightSemantics="normalizedBlockSupportWeightedRepeatabilityMass";
     end
     components=struct('semanticName',names,'mean',means,'covariance',covariances, ...

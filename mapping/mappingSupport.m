@@ -4,12 +4,11 @@ classdef mappingSupport
 % Example: components = mappingSupport.validateSemanticProbabilityCloud(mapCloud).
 
     methods (Static)
-        function [mass,published]=publicationMass(referenceMass,r,blocks,confirmationBlocks,status)
-        % Sparse candidates retain a fraction of their repeatability-weighted area.
-            sparse=blocks>0 & blocks<confirmationBlocks & status=="unconfirmed";
-            confirmed=blocks>=confirmationBlocks & status=="repeatable";
-            published=referenceMass>0 & (sparse | confirmed);
-            mass=referenceMass.*r.*min(1,blocks./confirmationBlocks).*published;
+        function [mass,published]=publicationMass(referenceMass,r,frames,agreement,status)
+        % Unnormalized mass of repeated, mutually overlapping frame observations.
+            mass=referenceMass.*r.*frames.*agreement;
+            mass(status=="variable")=0;
+            published=mass>0;
         end
 
         function index=compileFieldIndex(layer)
@@ -65,12 +64,24 @@ classdef mappingSupport
                 r=mappingSupport.clipUnit(layer.componentRepeatability);
                 counts=reshape([layer.components.observedBlockCount],K,1);
                 status=reshape(string({layer.components.status}),K,1);
-                [expected,published]=mappingSupport.publicationMass(layer.componentReferenceMasses, ...
-                    r,counts,layer.params.minObservedBlocks,status);
-                if map.fieldSemantics=="referenceMassTimesRepeatabilityGaussianIntensity"
-                    % Frozen maps used confirmed candidates only.
-                    published=published & status=="repeatable";
-                    expected=expected.*published;
+                switch map.fieldSemantics
+                    case "frameAgreementWeightedRepeatabilityGaussianIntensity"
+                        frames=reshape([layer.components.observedFrameCount],K,1);
+                        agreement=reshape([layer.components.frameAgreement],K,1);
+                        assert(all(isfinite(frames) & frames>=0 & frames==floor(frames)) && ...
+                            all(isfinite(agreement) & agreement>=0 & agreement<=1),'Invalid frame support.');
+                        [expected,published]=mappingSupport.publicationMass(layer.componentReferenceMasses, ...
+                            r,frames,agreement,status);
+                    case {"blockSupportWeightedRepeatabilityGaussianIntensity","referenceMassTimesRepeatabilityGaussianIntensity"}
+                        % Validate stored maps against the mass definition under which they were fitted.
+                        minimum=layer.params.minObservedBlocks;
+                        sparse=counts>0 & counts<minimum & status=="unconfirmed";
+                        confirmed=counts>=minimum & status=="repeatable";
+                        published=layer.componentReferenceMasses>0 & (confirmed | ...
+                            (sparse & map.fieldSemantics=="blockSupportWeightedRepeatabilityGaussianIntensity"));
+                        expected=layer.componentReferenceMasses.*r.*min(1,counts./minimum).*published;
+                    otherwise
+                        error('VehicleLocalization:InvalidMass','Unknown map field semantics.');
                 end
                 assert(isequal(published,layer.componentPublished), ...
                     'VehicleLocalization:PublicationMismatch','Publication disagrees with block support.');
