@@ -42,7 +42,7 @@ function estimate=integrate(data,cfg,lateral,L)
     G=gnssPositionSource(data,t);
     heading=localizationSupport.headingMeasurements(data,t,cfg);
     poseValid=G.valid & heading.valid;
-    overlapDiagnostics=struct('evaluated',false(n,1),'available',false(n,1),'similarity',nan(n,1),'logEvidence',nan(n,1), ...
+    overlapDiagnostics=struct('evaluated',false(n,1),'available',false(n,1),'similarity',nan(n,1),'score',nan(n,1), ...
         'minimumGramEigenvalue',nan(n,1),'seconds',nan(n,1),'gradient',nan(n,3), ...
         'channels',{cell(n,1)});
     alignment=struct('bodyOffset',[0;0],'bodyCovariance',zeros(2),'headingStdRad',0);
@@ -141,7 +141,7 @@ function estimate=integrate(data,cfg,lateral,L)
             if isfield(measurement,'similarity') && isfield(measurement,'channels')
                 overlapDiagnostics.evaluated(k)=true;overlapDiagnostics.available(k)=measurement.available;
                 overlapDiagnostics.similarity(k)=measurement.similarity;overlapDiagnostics.seconds(k)=measurement.seconds;
-                overlapDiagnostics.logEvidence(k)=measurement.logEvidence;
+                overlapDiagnostics.score(k)=measurement.score;
                 overlapDiagnostics.minimumGramEigenvalue(k)=measurement.minimumGramEigenvalue;
                 overlapDiagnostics.gradient(k,:)=measurement.gradient.';
                 overlapDiagnostics.channels{k}=measurement.channels;

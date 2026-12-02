@@ -245,6 +245,12 @@ classdef mappingSupport
             assert(all(strlength(components.semanticName)>0), 'Empty semantic labels.');
             components.mixtureWeight = double(components.mixtureWeight(:));
             assert(isreal(components.mixtureWeight) && all(isfinite(components.mixtureWeight) & components.mixtureWeight >= 0), 'Invalid mixture weights.');
+            if isfield(components,'exposureWeight')
+                e=components.exposureWeight;
+                assert(isnumeric(e) && isreal(e) && numel(e)==n && all(isfinite(e(:)) & e(:)>=0) && ...
+                    all(e(:)>0 | components.mixtureWeight==0),'Invalid map exposure weights.');
+                components.exposureWeight=double(e(:));
+            end
             if isfield(components,'repeatability')
                 r = components.repeatability;
                 assert(isnumeric(r) && isreal(r) && (isvector(r) || isempty(r)) && ...

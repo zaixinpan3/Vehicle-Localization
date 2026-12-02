@@ -721,7 +721,7 @@ classdef localizationSupport
             components = struct('semanticName',source.semanticName,'mean',means, ...
                 'covariance',covariance,'mixtureWeight',source.mixtureWeight,'numComponents',source.numComponents);
             for name=["semanticProbability","occupancyProbability","supportAmplitude","repeatability", ...
-                    "temporalStability","detectionFrameCount","viewReliability"]
+                    "temporalStability","detectionFrameCount","viewReliability","exposureWeight"]
                 if isfield(source,name), components.(name)=source.(name); end
             end
             projected = struct('components',components,'dimension',dimension);
@@ -900,7 +900,7 @@ classdef localizationSupport
                 fixed.landmarkViews.observations=map.landmarkViews.observations(keep);
             end
             for name=["semanticName","mixtureWeight","repeatability","semanticProbability","occupancyProbability", ...
-                    "supportAmplitude","meanXYZ","heightAvailable","componentId","viewReliability"]
+                    "supportAmplitude","meanXYZ","heightAvailable","componentId","viewReliability","exposureWeight"]
                 if isfield(c,name),fixed.components.(name)=c.(name)(keep,:);end
             end
             if isfield(c,'covarianceXYZ'),fixed.components.covarianceXYZ=c.covarianceXYZ(:,:,keep);end
@@ -1022,7 +1022,7 @@ classdef localizationSupport
                 i=groups{g};wi=w(i);total=sum(wi);
                 out.mean(g,:)=sum(c.mean(i,:).*wi,1)/total;
                 out.covariance(:,:,g)=geometryMomentMatch(c.covariance(:,:,i),c.mean(i,:),out.mean(g,:),wi);
-                for field=intersect(["mixtureWeight","classMixtureWeight","mass","referenceMass"],fields)
+                for field=intersect(["mixtureWeight","classMixtureWeight","mass","referenceMass","exposureWeight"],fields)
                     out.(field)(g)=sum(double(c.(field)(i)));
                 end
                 for field=intersect(["temporalStability","semanticProbability","occupancyProbability"],fields)
@@ -1630,7 +1630,7 @@ function [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg)
         'The map channel requires the XY marginal.');
     validateattributes(cfg.localMapRadius,{'numeric'},{'real','finite','scalar','positive'});
     local=localizationSupport.selectLocalProbabilityCloud(map,pose.',cfg.localMapRadius);
-    if local.components.numComponents==0 || scan.components.numComponents==0
+    if ~any(local.components.mixtureWeight>0) || scan.components.numComponents==0
         fixed=[];moving=[];return
     end
     local=localizationSupport.conditionSemanticMapOnView(local,pose.');

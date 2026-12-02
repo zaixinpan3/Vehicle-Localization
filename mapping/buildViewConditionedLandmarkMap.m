@@ -29,6 +29,7 @@ function cloud=buildViewConditionedLandmarkMap(base,featureData,cfg,observationI
     if isfield(base,'clockModelId'),cloud.clockModelId=base.clockModelId;end
     cloud.components=struct('mean',c.mean(:,1:2),'covariance',c.covariance(1:2,1:2,:), ...
         'mixtureWeight',c.mixtureWeight,'semanticName',c.semanticName,'numComponents',n);
+    if isfield(c,'exposureWeight'),cloud.components.exposureWeight=c.exposureWeight;end
     observations=cell(n,1);acquisition=zeros(nFrames,3);
     for k=observationIndices,acquisition(k,:)=localizationSupport.poseRowToPlanarPose(featureData.framePoseTable(k,:));end
     for name=cfg.pointClasses

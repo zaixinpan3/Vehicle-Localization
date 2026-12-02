@@ -18,12 +18,18 @@ function cloud = temporalMapToProbabilityCloud(map, batchIndex)
         'VehicleLocalization:UnsupportedMapSchema','Build a current repeated-observation map.');
     mappingSupport.validateRepeatedObservationMap(map);
     names=strings(0,1); means=zeros(0,2); covariances=zeros(2,2,0); masses=zeros(0,1);
+    hasFrameAgreement=map.fieldSemantics=="frameAgreementWeightedRepeatabilityGaussianIntensity";
+    exposure=zeros(0,1);
     classWeights=zeros(0,1); meansXYZ=zeros(0,3); covariancesXYZ=zeros(3,3,0);
     height=false(0,1); ids=strings(0,1); referenceMass=zeros(0,1); repeatability=zeros(0,1);
     classNames=map.classLabels(:); classMass=zeros(numel(classNames),1);
     clutter=classMass; importance=classMass; coverage=cell(numel(classNames),1);
     for j=1:numel(map.layers)
         layer=map.layers(j); keep=find(layer.componentMasses>0); n=numel(keep);
+        if hasFrameAgreement
+            frames=reshape([layer.components(keep).observedFrameCount],[],1);
+            exposure=[exposure;layer.componentReferenceMasses(keep).*frames]; %#ok<AGROW>
+        end
         classMass(j)=layer.totalMass; clutter(j)=layer.clutterIntensity;
         importance(j)=layer.classImportance; coverage{j}=layer.coverageRegions;
         names=[names;repmat(layer.classLabel,n,1)]; %#ok<AGROW>
@@ -41,7 +47,7 @@ function cloud = temporalMapToProbabilityCloud(map, batchIndex)
     total=sum(masses); weights=zeros(size(masses));
     if total>0, weights=masses/total; end
     weightSemantics="normalizedReferenceRepeatabilityMass";
-    if map.fieldSemantics=="frameAgreementWeightedRepeatabilityGaussianIntensity"
+    if hasFrameAgreement
         weightSemantics="normalizedFrameAgreementWeightedRepeatabilityMass";
     elseif map.fieldSemantics=="blockSupportWeightedRepeatabilityGaussianIntensity"
         weightSemantics="normalizedBlockSupportWeightedRepeatabilityMass";
@@ -50,6 +56,11 @@ function cloud = temporalMapToProbabilityCloud(map, batchIndex)
         'mixtureWeight',weights,'classMixtureWeight',classWeights,'mass',masses, ...
         'numComponents',numel(masses),'meanXYZ',meansXYZ,'covarianceXYZ',covariancesXYZ, ...
         'heightAvailable',height,'componentId',ids,'referenceMass',referenceMass,'repeatability',repeatability);
+    if hasFrameAgreement
+        % Express pre-confidence exposure in the same units as mixtureWeight.
+        if total>0,exposure=exposure/total;end
+        components.exposureWeight=exposure;
+    end
     cloud=struct('mapType',"semanticNDTProbabilityCloud2D",'schemaVersion',2, ...
         'dimension',2,'coordinateFrame',"mapXY",'components',components,'totalMass',total, ...
         'classNames',classNames,'classTotalMass',classMass,'clutterIntensity',clutter, ...

@@ -168,6 +168,11 @@ classdef temporalStabilityGmmMapTest < matlab.unittest.TestCase
             c=baseline.layers.components;
             testCase.verifyEqual(c.frameAgreement,1,'AbsTol',1e-12);
             testCase.verifyEqual(c.mass/(c.referenceMass*c.repeatability),4,'AbsTol',1e-12);
+            cloud=temporalMapToProbabilityCloud(rotated);
+            xy=localizationSupport.projectSemanticProbabilityCloud(cloud,2);
+            feature=rotated.layers.components;
+            testCase.verifyEqual(xy.components.mixtureWeight./xy.components.exposureWeight, ...
+                feature.repeatability*feature.frameAgreement,'AbsTol',1e-12);
             testCase.verifyLessThan(rotated.layers.components.frameAgreement,.9);
             testCase.verifyLessThan(offset.layers.components.frameAgreement,.9);
         end
