@@ -1,7 +1,7 @@
 function H=translationDriftForm(P,x)
-% Hermitian part of the complex translation drift at signed scaled yaw rate x.
-% P is the same real symmetric 3-by-3 matrix in both Cartesian chains.
-    A=[0,1,0;0,0,1;0,x^2,2i*x];
-    product=P*A;
-    H=product+product';
+% Symmetric drift form for the two Cartesian chains at scaled yaw rate x.
+    A=[0,1,0;0,0,1;0,x^2,0];
+    turn=diag([0,0,2*x]);
+    product=blkdiag(P,P)*[A,-turn;turn,A];
+    H=product+product.';
 end

@@ -15,7 +15,11 @@ function cfg=mncavFullObserverConfig(options)
         'outputPoint',jsondecode(fileread(fullfile(here,'mncavBestposOutputPoint.json'))));
     cfg.iss=struct('maximumSpeed',15,'maximumAcceleration',2, ...
         'minimumPositionStrength',.25,'minimumHeadingStrength',.97);
-    z=struct('theta',options.Theta,'lambda',.05,'margin',1e-7,'solver',"sedumi");
+    % Regional design assumptions. The map loss must be supported by the scan
+    % geometry for a local ISS claim. Set both losses' inputs to zero to
+    % reproduce the nominal synthesis used for the original replay results.
+    z=struct('theta',options.Theta,'lambda',.05,'margin',1e-7,'solver',"sedumi", ...
+        'mapCurvatureLoss',.03,'headingRadiusRad',.10,'allowPartialPlanarBlocks',true);
     assert(all(ismember(fieldnames(options.DesignOverride),fieldnames(z))), ...
         'VehicleLocalization:UnknownDesignOption','Unknown global observer design option.');
     for name=string(fieldnames(options.DesignOverride)).',z.(name)=options.DesignOverride.(name);end

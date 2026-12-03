@@ -237,6 +237,9 @@ function estimate=integrate(data,cfg,lateral,L)
     certificate=continuous.continuousCertificate.verification;
     estimate.diagnostics.operatingSet=certificate.operatingSet;
     estimate.diagnostics.nominalFusionLmiVerified=certificate.nominalFusionLmiVerified;
+    singleComponent=xor(velocityRows(:,1),velocityRows(:,2)) | xor(accelerationRows(:,1),accelerationRows(:,2));
+    estimate.diagnostics.motionModesCovered=continuous.continuousCertificate.design.inputs.allowPartialPlanarBlocks || ~any(singleComponent);
+    estimate.diagnostics.directionalLossLmiVerified=certificate.directionalLoss.lmiVerified && estimate.diagnostics.motionModesCovered;
     estimate.diagnostics.allAuxiliaryOutputsAvailable=velocityValid & accelerationValid;
     estimate.diagnostics.auxiliaryAvailabilityContractSatisfied= ...
         ~certificate.allAuxiliaryOutputsRequired || all(estimate.diagnostics.allAuxiliaryOutputsAvailable);

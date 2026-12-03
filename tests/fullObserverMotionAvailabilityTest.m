@@ -56,6 +56,21 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverMotionAvai
             [~,out]=syntheticObserver.align(d,l,c);
             testCase.verifyEqual(out.yawRateValid,[true;false;false;false;true]);
         end
+        function pairedDesignReportsCoverageOfRecordedMasks(testCase)
+            [d,l,c]=fixture();c.invariantObserver.allowPartialPlanarBlocks=false;
+            c=freshObserverTestConfig(c);
+            v=c.invariantDesign.verification.directionalLoss;
+            testCase.verifyEqual(v.diagonal([2,3,5,6,8]),zeros(5,1));
+            testCase.verifyGreaterThan(v.diagonal(7),c.invariantObserver.mapCurvatureLoss);
+            first=execute(d,l,c);
+            testCase.verifyTrue(first.diagnostics.directionalLossLmiVerified && first.diagnostics.motionModesCovered);
+            d.highRate.bodyAccelerationValid=true(numel(l.time),2);
+            d.highRate.bodyAccelerationValid(3,2)=false;
+            second=execute(d,l,c);
+            testCase.verifyFalse(second.diagnostics.motionModesCovered);
+            testCase.verifyFalse(second.diagnostics.directionalLossLmiVerified);
+            testCase.verifyEqual(second.diagnostics.allAuxiliaryOutputsAvailable(3),false);
+        end
         function defaultMasksPreserveTheExistingRuntime(testCase)
             [d,l,c]=fixture();a=execute(d,l,c);
             d.highRate.bodyVelocityValid=true(size(l.time));

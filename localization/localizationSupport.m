@@ -226,9 +226,19 @@ classdef localizationSupport
                 cfg.iss.minimumPositionStrength,cfg.iss.minimumHeadingStrength], ...
                 {'double'},{'real','finite','positive'});
             validateattributes([cfg.iss.maximumAcceleration,cfg.maximumBodyYawRate],{'double'},{'real','finite','nonnegative'});
-            inputs=struct('architecture',"common-pose-hermitian-endpoints-normalized-motion-v2",'theta',z.theta, ...
+            inputs=struct('architecture',"real-endpoints-directional-loss-v3",'theta',z.theta, ...
                 'lambda',z.lambda,'margin',z.margin,'solver',z.solver, ...
                 'iss',cfg.iss,'bodyYawRateBound',cfg.maximumBodyYawRate);
+            % Stored parameter-only configurations predate regional synthesis.
+            if ~isfield(z,'mapCurvatureLoss') && ~isfield(z,'headingRadiusRad') && ~isfield(z,'allowPartialPlanarBlocks')
+                z.mapCurvatureLoss=0;z.headingRadiusRad=0;z.allowPartialPlanarBlocks=true;
+            end
+            validateattributes(z.mapCurvatureLoss,{'double'},{'real','finite','scalar','nonnegative'});
+            validateattributes(z.headingRadiusRad,{'double'},{'real','finite','scalar','nonnegative'});
+            validateattributes(z.allowPartialPlanarBlocks,{'logical'},{'scalar'});
+            inputs.mapCurvatureLoss=z.mapCurvatureLoss;
+            inputs.headingRadiusRad=z.headingRadiusRad;
+            inputs.allowPartialPlanarBlocks=z.allowPartialPlanarBlocks;
         end
 
         function design=synthesize(cfg)
@@ -236,8 +246,10 @@ classdef localizationSupport
             inputs=localizationSupport.invariantInputs(cfg);
             z=cfg.invariantObserver;
             floors=min(localizationSupport.poseSourceBounds(cfg),[],2);
-            assert(z.lambda<2*min(floors),'VehicleLocalization:InfeasibleInvariantDesign', ...
-                'The prescribed margin must be strictly below twice each pose strength.');
+            loss=observerInternal.directionalLoss(inputs,z.theta);
+            headingReserve=2*floors(3)-loss(7)-z.lambda;
+            assert(2*floors(1)>z.lambda+loss(1) && headingReserve>0, ...
+                'VehicleLocalization:InfeasibleInvariantDesign','Regional losses exhaust the position or heading reserve.');
             options=observerInternal.globalSolverOptions(z.solver);
             yalmip('clear');
             % Balance strict slack against the metric entry along the jerk
@@ -248,10 +260,10 @@ classdef localizationSupport
             rates=unique([0,cfg.maximumBodyYawRate/z.theta]);
             targetSlack=max(z.margin,z.lambda/2);
             constraints=[t>=0,Y(3,3)+t==1,0<=slack,slack<=targetSlack*t,Y>=slack*eye(3)];
-            poseReserve=diag([2*floors(1),0,0])-z.lambda*eye(3);
+            translationReserve=diag(2*floors(1)*[1;0;0;1;0;0]-loss(1:6)-z.lambda);
             for x=rates
-                H=t*poseReserve-observerInternal.translationDriftForm(Y,x);
-                constraints=[constraints,H>=slack*eye(3)]; %#ok<AGROW>
+                H=t*translationReserve-observerInternal.translationDriftForm(Y,x);
+                constraints=[constraints,H>=slack*eye(6)]; %#ok<AGROW>
             end
             result=optimize(constraints,-slack,options);
             assert(ismember(result.problem,[0,4]) && value(t)>0,'VehicleLocalization:InfeasibleInvariantDesign', ...
@@ -261,21 +273,21 @@ classdef localizationSupport
                 'VehicleLocalization:InfeasibleInvariantDesign','Invalid translation metric.');
             % Reserve half the endpoint and heading slack for the full inequality.
             G=cell(size(rates));
-            reserve=2*floors(3)-z.lambda;
+            reserve=headingReserve;
             for j=1:numel(rates)
-                G{j}=poseReserve-observerInternal.translationDriftForm(Pp,rates(j));
+                G{j}=translationReserve-observerInternal.translationDriftForm(Pp,rates(j));
                 reserve=min(reserve,min(eig(G{j})));
             end
             assert(reserve>0,'VehicleLocalization:InfeasibleInvariantDesign', ...
                 'The returned translation metric fails a strict endpoint inequality.');
             shift=z.lambda+reserve/2;
-            q=Pp(:,3);
+            q=[Pp(:,3);zeros(3,1)];
             compliance=0;
             for j=1:numel(G)
-                compliance=max(compliance,real(q'*((G{j}-reserve/2*eye(3))\q)));
+                compliance=max(compliance,q.'*((G{j}-reserve/2*eye(6))\q));
             end
             coupling=2*(cfg.iss.maximumAcceleration+cfg.maximumBodyYawRate*cfg.iss.maximumSpeed)/z.theta^2;
-            headingSlack=2*floors(3)-shift;
+            headingSlack=headingReserve-reserve/2;
             % Reserve half the heading pivot for its first metric diagonal.
             % The last diagonal minimizes cond(Ppsi) for the chosen a,b.
             a=headingSlack/2;
@@ -300,7 +312,9 @@ classdef localizationSupport
             % physical coupling, including intermediate rates and directions.
             rates=unique([0,cfg.maximumBodyYawRate]);
             coupling=2*(cfg.iss.maximumAcceleration+cfg.maximumBodyYawRate*cfg.iss.maximumSpeed);
+            loss=observerInternal.directionalLoss(localizationSupport.invariantInputs(cfg),z.theta);
             sourceWorst=-inf(1,size(strengths,2));
+            nominalWorst=sourceWorst;
             for r=rates
                 A=localizationSupport.fusionMatrices(cfg,[r,r^2,coupling,0]);
                 M=P*A+A.'*P+z.lambda*eye(8);
@@ -308,28 +322,34 @@ classdef localizationSupport
                     bound=M;
                     ix=[1,4,7];
                     bound(ix,ix)=bound(ix,ix)-2*diag(strengths(:,k));
-                    sourceWorst(k)=max(sourceWorst(k),max(eig((bound+bound.')/2)));
+                    bound=(bound+bound.')/2;
+                    nominalWorst(k)=max(nominalWorst(k),max(eig(bound)));
+                    sourceWorst(k)=max(sourceWorst(k),max(eig(bound+diag(loss))));
                 end
             end
             worst=max(sourceWorst);
             vertices=numel(rates);count=vertices;
             eigenvalues=eig((P+P.')/2);
-            valid=min(eigenvalues)>0 && worst<0 && design.lambda==z.lambda ...
+            metricValid=min(eigenvalues)>0 && design.lambda==z.lambda ...
                 && isequal(P,P.') && isequal(P,expected);
+            valid=metricValid && worst<0;
+            nominalValid=metricValid && max(nominalWorst)<0;
             yawRateGain=NaN;
             if valid
-                angularColumn=P(7:8,7:8)\[0;1];
-                yawRateGain=z.theta*angularColumn(2);
+                % The rate diagonal of the inverse is the reciprocal Schur pivot.
+                yawRateGain=z.theta/(P(8,8)-(P(7,8)/sqrt(P(7,7)))^2);
             end
-            scope="Local continuous-time certificate for the physical pose and motion outputs, conditional on small disturbances, a compact operating set and a total pose feedback bound supplied by complete GNSS, informative LiDAR, or their combination. The lateral design domain and the sampled observer require separate checks.";
-            v=struct('certified',valid,'nominalFusionLmiVerified',valid,'worstVertexEigenvalue',worst, ...
+            scope="Local continuous-time certificate for the physical pose and motion outputs, conditional on the configured map curvature loss, heading radius, planar measurement modes, operating domain and small disturbances under complete GNSS, informative LiDAR, or their combination. The lateral design domain and the sampled observer require separate checks.";
+            v=struct('certified',valid,'nominalFusionLmiVerified',nominalValid,'worstVertexEigenvalue',worst, ...
                 'vertices',vertices,'matrixInequalities',count, ...
                 'minimumEigenvalueP',min(eigenvalues),'maximumEigenvalueP',max(eigenvalues), ...
                 'intrinsicRateState',true,'zeroSpeedDivision',false,'zeroSpeedCertified',false, ...
                 'actualOverlapCertified',false,'operatingSet',struct('assumedInvariant',true, ...
                     'invarianceVerified',false,'speedInterval',[0,cfg.iss.maximumSpeed],'nonlinearConclusionConditional',true), ...
-                'nominalFusion',struct('certified',valid,'vertices',vertices,'matrixInequalities',count, ...
-                    'coversGnssAbsent',valid,'completeGnssPose',true,'coversZeroLidarInformation',valid, ...
+                'nominalFusion',struct('certified',nominalValid,'vertices',vertices,'matrixInequalities',count, ...
+                    'coversGnssAbsent',nominalValid,'completeGnssPose',true,'coversZeroLidarInformation',nominalValid, ...
+                    'worstEigenvalue',struct('gnssOnly',nominalWorst(1),'lidarOnly',nominalWorst(2),'both',nominalWorst(3))), ...
+                'directionalLoss',struct('lmiVerified',valid,'diagonal',loss, ...
                     'worstEigenvalue',struct('gnssOnly',sourceWorst(1),'lidarOnly',sourceWorst(2),'both',sourceWorst(3))), ...
                 'additionalOutputCount',4,'matchedAuxiliaryGain',true, ...
                 'yawRateGainPerSecond',yawRateGain,'independentYawRateCorrection',true, ...
@@ -428,11 +448,13 @@ classdef localizationSupport
         function blocks=fusionBlocks(P,cfg,margin,strengths)
             E=eye(8);C=E([1,4,7],:);
             vertices=localizationSupport.fusionVertices(cfg);
+            inputs=localizationSupport.invariantInputs(cfg);
+            loss=diag(observerInternal.directionalLoss(inputs,inputs.theta));
             blocks=cell(size(vertices,1),size(strengths,2));
             for j=1:size(vertices,1)
                 M=P*localizationSupport.fusionMatrices(cfg,vertices(j,:));
                 for k=1:size(strengths,2)
-                    blocks{j,k}=M+M.'+margin*eye(8)-2*C.'*diag(strengths(:,k))*C;
+                    blocks{j,k}=M+M.'+margin*eye(8)+loss-2*C.'*diag(strengths(:,k))*C;
                 end
             end
         end
