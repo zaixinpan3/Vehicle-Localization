@@ -608,8 +608,9 @@ classdef localizationSupport
                 'scope',"Fixed-metric locally affine LiDAR channel only; no full-system or outage ISS claim");
         end
 
-        function packet=evaluateOverlapGradient(map,scan,pose,cfg)
-        % Scan-to-map same-class score. The cost interface uses the gradient of -score.
+        function [packet,evaluateFrozen]=evaluateOverlapGradient(map,scan,pose,cfg)
+        % Pose gradient of the negative score. evaluateFrozen uses the same crop,
+        % view-conditioned map, scan weights and moments for additional poses.
             arguments
                 map (1,1) struct
                 scan (1,1) struct
@@ -618,7 +619,7 @@ classdef localizationSupport
             end
             timer=tic;
             [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg);
-            packet=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius);
+            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius);
             packet.seconds=toc(timer);
         end
 
