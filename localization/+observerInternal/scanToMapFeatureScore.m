@@ -1,5 +1,5 @@
 function packet=scanToMapFeatureScore(fixed,moving,pose,radius)
-% Correlate the weighted map field with the rigidly transported scan field.
+% Score each observed scan component against its same-class map mixture.
 % gradient is the derivative of the negative score at fixed prepared features.
 % gram is a PSD center-precision model for the sampled update.
     packet=struct('linearizationPose',pose,'gradient',zeros(3,1),'gram',zeros(3), ...
@@ -11,22 +11,14 @@ function packet=scanToMapFeatureScore(fixed,moving,pose,radius)
     end
     packet.mapComponents=fixed.numComponents;
     packet.sourceComponents=moving.numComponents;
-    names=intersect(fixed.semanticName,moving.semanticName(moving.mixtureWeight>0));
+    names=intersect(fixed.semanticName(fixed.mixtureWeight>0),moving.semanticName(moving.mixtureWeight>0));
     packet.sharedClasses=reshape(string(names),1,[]);
     R=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
     background=1/(pi*radius^2);
     for k=1:numel(names)
         mapClass=classComponents(fixed,names(k));
-        if isfield(fixed,'exposureWeight')
-            exposure=sum(fixed.exposureWeight(fixed.semanticName==names(k)));
-            if exposure>0
-                mapClass.weight=mapClass.weight/exposure;
-            end
-        end
         scanClass=classComponents(moving,names(k));
-        scanClass.weight=scanClass.weight/sum(scanClass.weight);
-        scanScale=background+scanSelfOverlap(scanClass);
-        [score,ascent,precision,support]=directionalEvidence(mapClass,scanClass,R,background,scanScale);
+        [score,ascent,precision,support]=directionalEvidence(mapClass,scanClass,R,background);
         c=struct('name',names(k),'score',score,'supportFraction',support, ...
             'gradient',-ascent,'gram',precision);
         packet.channels(k)=c;
@@ -36,62 +28,48 @@ function packet=scanToMapFeatureScore(fixed,moving,pose,radius)
         packet.similarity=packet.similarity+c.supportFraction/numel(names);
     end
     packet.gram=(packet.gram+packet.gram.')/2;
-    packet.available=packet.score>0;
+    packet.available=packet.similarity>0;
     if packet.available,packet.minimumGramEigenvalue=min(eig(packet.gram));end
 end
 
 function c=classComponents(cloud,name)
-    use=cloud.semanticName==name;
+    use=cloud.semanticName==name & cloud.mixtureWeight>0;
     w=cloud.mixtureWeight(use);
-    c=struct('mu',cloud.mean(use,:),'cov',cloud.covariance(:,:,use),'weight',w);
+    c=struct('mu',cloud.mean(use,:),'cov',cloud.covariance(:,:,use),'weight',w/sum(w));
 end
 
-function energy=scanSelfOverlap(scan)
-    % Use the original class masses for all within-scan overlaps.
-    count=numel(scan.weight);
-    selfDensity=zeros(count,1);
-    blockSize=max(1,floor(250000/count));
-    for start=1:blockSize:count
-        j=start:min(start+blockSize-1,count);
-        pairs=gaussianPairs(scan,scan.mu(j,:),scan.cov(:,:,j));
-        selfDensity(j)=sum(pairs,1).';
-    end
-    energy=scan.weight.'*selfDensity;
-end
-
-function [density,qx,qy,a,b,d,detS]=gaussianPairs(reference,center,covariance)
-    % Rows are reference components, columns are the transported query block.
-    a=reshape(reference.cov(1,1,:),[],1)+reshape(covariance(1,1,:),1,[]);
-    b=reshape(reference.cov(1,2,:),[],1)+reshape(covariance(1,2,:),1,[]);
-    d=reshape(reference.cov(2,2,:),[],1)+reshape(covariance(2,2,:),1,[]);
-    detS=a.*d-b.^2;
-    dx=reference.mu(:,1)-center(:,1).';
-    dy=reference.mu(:,2)-center(:,2).';
-    qx=(d.*dx-b.*dy)./detS;
-    qy=(a.*dy-b.*dx)./detS;
-    squaredDistance=max(0,dx.*qx+dy.*qy);
-    density=reference.weight.*exp(-0.5*squaredDistance)./(2*pi*sqrt(detS));
-end
-
-function [score,g,H,mass]=directionalEvidence(reference,query,R,rho,scanScale)
+function [score,g,H,mass]=directionalEvidence(reference,query,R,rho)
     center=query.mu*R.';
     lever=[-center(:,2),center(:,1)];
     rotated=pagemtimes(pagemtimes(R,query.cov),R.');
     xx=reshape(rotated(1,1,:),1,[]);
     xy=reshape(rotated(1,2,:),1,[]);
     yy=reshape(rotated(2,2,:),1,[]);
+    fxx=reshape(reference.cov(1,1,:),[],1);
+    fxy=reshape(reference.cov(1,2,:),[],1);
+    fyy=reshape(reference.cov(2,2,:),[],1);
     H=zeros(3);g=zeros(3,1);score=0;mass=0;
-    % Block scan components to bound temporary pair-array size.
+    % Each column needs every same-class partner for its mixture density.
+    % Block only the query components to bound temporary pair-array size.
     blockSize=max(1,floor(250000/size(reference.mu,1)));
     for start=1:blockSize:size(query.mu,1)
         j=start:min(start+blockSize-1,size(query.mu,1));
-        [pairDensity,qx,qy,a,b,d,detS]=gaussianPairs(reference,center(j,:),rotated(:,:,j));
-        total=sum(pairDensity,1);
-        % Only the scan sets the scale. Every map component enters linearly.
-        weight=pairDensity.*(query.weight(j).'/scanScale);
-        score=score+sum(weight,'all');
-        % Bounded support is reported separately from the correction.
-        mass=mass+(total./(rho+total))*query.weight(j);
+        a=fxx+xx(j);
+        b=fxy+xy(j);
+        d=fyy+yy(j);
+        detS=a.*d-b.^2;
+        dx=reference.mu(:,1)-center(j,1).';
+        dy=reference.mu(:,2)-center(j,2).';
+        qx=(d.*dx-b.*dy)./detS;
+        qy=(a.*dy-b.*dx)./detS;
+        squaredDistance=max(0,dx.*qx+dy.*qy);
+        pairDensity=reference.weight.*exp(-0.5*squaredDistance)./(2*pi*sqrt(detS));
+        mapSupport=sum(pairDensity,1);
+        % The pair coefficients for query j sum to its scan mass times
+        % its own support fraction, including when several map features overlap.
+        weight=pairDensity./(rho+mapSupport).*query.weight(j).';
+        score=score+log1p(mapSupport/rho)*query.weight(j);
+        mass=mass+sum(weight,'all');
         lx=lever(j,1).';ly=lever(j,2).';
         da=-2*xy(j);db=xx(j)-yy(j);dd=2*xy(j);
         % Differentiate both the rotated center and its scatter matrix.
