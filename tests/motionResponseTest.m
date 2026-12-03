@@ -38,8 +38,10 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) motionResponseTest < m
             c=freshObserverTestConfig();d=localizationSupport.runtime(c);dt=.1;
             x=[0;-4;1;0;8;-.2;1.9;-.04];p=localizationSupport.measurements(8,.5,.8,-.3,true,true,c);
             [value,H]=localizationSupport.outputs(x,c);
-            D=d.toPhysical/d.theta;N=diag(d.theta.^[-1,-1,-2,-2]);C=N*H*D;
-            expected=x+D*((d.P+dt*d.theta*(C.'*C))\(dt*d.theta*C.'*N*(p.value-value)));
+            T=d.toPhysical;
+            W=diag(d.theta.^[-4,-4,-6,-6]);
+            M=T*(d.P\(T*H.'*W));
+            expected=x+(eye(8)+dt*M*H)\(dt*M*(p.value-value));
             testCase.verifyEqual(localizationSupport.correct(x,p,dt,d,c),expected,AbsTol=1e-11);
         end
         function brakeAndRestartAreTrackedWithoutPoseFeedback(testCase,dt)
@@ -91,7 +93,7 @@ function worst=globalAxisResidual(cfg)
         for mask=0:15
             Ct=Q(logical(bitget(mask,1:4)),:);
             for bound={eye(3),S,eye(3)+S}
-                W=d.P*predictor-Ct.'*Ct-C.'*bound{1}*C;
+                W=d.P*predictor-Ct.'*Ct/t-C.'*bound{1}*C;
                 worst=max(worst,max(eig(W+W.'+d.lambda*eye(8))));
             end
         end

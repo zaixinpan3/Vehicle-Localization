@@ -127,7 +127,7 @@ function estimate=integrate(data,cfg,lateral,L)
         packet=localizationSupport.measurements(speed,vy,h.longitudinalAcceleration(k), ...
             h.lateralAcceleration(k),velocityRows(k,:),accelerationRows(k,:),cfg);
         [Q,motionResidual,motionAudit]=localizationSupport.linearizeMotion(x,packet,continuous,cfg);
-        K=T\Kg;motionGain=theta*(P\Q.');
+        K=T\Kg;motionGain=P\Q.';
         B=K*(Cg*T)+motionGain*Q-scaledHeadingDrift;
         b=K*linearResidual+motionGain*motionResidual;
         anchor=zeros(stateCount,1);

@@ -14,6 +14,7 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
         outputFolder
         lateralDesign
         options.InitialPosePacket (1,1) struct=struct()
+        options.Theta (1,1) double {mustBeReal,mustBeFinite,mustBePositive}
     end
     setupVehicleLocalization();
     if ~isfolder(outputFolder),mkdir(outputFolder);end
@@ -36,7 +37,9 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
     lowSpeedContribution=interp1(m.time,double(m.lowSpeedMeasurement),t)>0;
     motion=interp1(inputs.highRate.time,inputs.motion,t);
     motionSegment=recordedMotionSegmentAt(inputs.highRate.time,inputs.motionSegment,t);
-    cfg=protocol.observer;prior=validateDowntownInitialPose(options.InitialPosePacket,ids(1),native(1));
+    cfg=protocol.observer;
+    if isfield(options,'Theta'),cfg.invariantObserver.theta=options.Theta;end
+    prior=validateDowntownInitialPose(options.InitialPosePacket,ids(1),native(1));
     R=[cos(prior(3)),-sin(prior(3));sin(prior(3)),cos(prior(3))];v=R*[h.longitudinalSpeed(1);lat.lateralVelocity(1)];
     cfg.initialState=[prior(1);v(1);0;prior(2);v(2);0;prior(3)];
     Rmotion=[cos(motion(1,3)),-sin(motion(1,3));sin(motion(1,3)),cos(motion(1,3))];

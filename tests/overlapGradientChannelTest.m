@@ -99,6 +99,15 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             testCase.verifyGreaterThan(divergence,0);
             testCase.verifyEqual(aligned.score-shifted.score,fieldGap+divergence,AbsTol=2e-13);
             testCase.verifyEqual(frozen(truth(:)).gradient,aligned.gradient);
+            % Change the map prior while keeping the scan calibration fixed.
+            map.components.mixtureWeight=flip(w);
+            measured=localizationSupport.evaluateOverlapGradient(map,scan,pose,cfg);
+            support=pairOverlaps(map.components,c,R,pose(1:2)).'*flip(w)/rho;
+            total=1+w.'*support;
+            piMap=w.*(1+support)/total;
+            expected=log(total)-alpha.'*log(alpha./piMap)+alpha.'*log(alpha./w);
+            testCase.verifyEqual(measured.score,expected,AbsTol=2e-13);
+            map.components.mixtureWeight=w;
             % The extra directional curvature is the weighted support-gradient square.
             step=1e-3;
             term=zeros(2,2);values=zeros(1,2);
@@ -112,7 +121,16 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             corrCurvature=w.'*(2*self-sum(term,2))/(Z*step^2);
             extra=sum(w.*slope.^2./(1+self))/Z;
             testCase.verifyGreaterThan(extra,0);
+            testCase.verifyLessThanOrEqual(extra,max(self./(1+self))*corrCurvature+3e-8);
             testCase.verifyEqual((2*aligned.score-sum(values))/step^2,corrCurvature+extra,AbsTol=3e-8);
+        end
+        function halfTurnSymmetryPreservesTheIdealMaximum(testCase)
+            [map,scan]=centeredEllipse();
+            [aligned,frozen]=localizationSupport.evaluateOverlapGradient(map,scan,zeros(3,1));
+            half=frozen([0;0;pi]);quarter=frozen([0;0;pi/2]);
+            testCase.verifyEqual(half.score,aligned.score,AbsTol=1e-13);
+            testCase.verifyEqual(half.gradient,zeros(3,1),AbsTol=1e-13);
+            testCase.verifyLessThan(quarter.score,aligned.score);
         end
         function splittingAnIdenticalScanComponentPreservesFeedback(testCase)
             [map,scan,truth]=scene();pose=truth(:)+[.3;-.1;.06];

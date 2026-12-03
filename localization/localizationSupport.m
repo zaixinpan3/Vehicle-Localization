@@ -202,8 +202,7 @@ classdef localizationSupport
         function [Q,residual,audit]=linearizeMotion(state,packet,design,cfg)
             [value,H]=localizationSupport.outputs(state,cfg);
             active=logical(packet.valid);
-            % The implicit step uses T = theta*D. Scale both sides by N/theta
-            % so its physical gain is theta*D*(P\D')*H'*N^2.
+            % In T coordinates the matched gain uses Q' times the scaled residual.
             rowScale=design.theta.^[-2;-2;-3;-3];
             Q=rowScale(active).*(H(active,:)*design.toPhysical);
             residual=rowScale(active).*(packet.value(active)-value(active));
@@ -213,7 +212,7 @@ classdef localizationSupport
 
         function [next,audit]=correct(state,packet,dt,design,cfg)
             [Q,residual,audit]=localizationSupport.linearizeMotion(state,packet,design,cfg);
-            step=dt*design.theta;
+            step=dt;
             delta=(design.P+step*(Q.'*Q))\(step*Q.'*residual);
             next=state+design.toPhysical*delta;
             audit.normalizedCorrection=delta;
@@ -226,7 +225,7 @@ classdef localizationSupport
                 cfg.iss.minimumPositionStrength,cfg.iss.minimumHeadingStrength], ...
                 {'double'},{'real','finite','positive'});
             validateattributes([cfg.iss.maximumAcceleration,cfg.maximumBodyYawRate],{'double'},{'real','finite','nonnegative'});
-            inputs=struct('architecture',"real-endpoints-directional-loss-v3",'theta',z.theta, ...
+            inputs=struct('architecture',"real-endpoints-block-motion-v4",'theta',z.theta, ...
                 'lambda',z.lambda,'margin',z.margin,'solver',z.solver, ...
                 'iss',cfg.iss,'bodyYawRateBound',cfg.maximumBodyYawRate);
             % Stored parameter-only configurations predate regional synthesis.
@@ -246,40 +245,55 @@ classdef localizationSupport
             inputs=localizationSupport.invariantInputs(cfg);
             z=cfg.invariantObserver;
             floors=min(localizationSupport.poseSourceBounds(cfg),[],2);
-            loss=observerInternal.directionalLoss(inputs,z.theta);
-            headingReserve=2*floors(3)-loss(7)-z.lambda;
-            assert(2*floors(1)>z.lambda+loss(1) && headingReserve>0, ...
+            [loss,gram,budget]=observerInternal.directionalLoss(inputs,z.theta);
+            headingLimit=2*floors(3)-inputs.mapCurvatureLoss-z.lambda;
+            assert(2*floors(1)>z.lambda+loss(1) && headingLimit>gram(1,1), ...
                 'VehicleLocalization:InfeasibleInvariantDesign','Regional losses exhaust the position or heading reserve.');
             options=observerInternal.globalSolverOptions(z.solver);
             yalmip('clear');
-            % Balance strict slack against the metric entry along the jerk
-            % input. With Y=t*Pp and t=1/(1+Pp(3,3)), every strict witness
-            % admits positive slack, including arbitrarily close to the boundary.
-            Y=sdpvar(3,3,'symmetric');
-            t=sdpvar(1);slack=sdpvar(1);
+            Y=sdpvar(3,3,'symmetric');t=sdpvar(1);slack=sdpvar(1);
             rates=unique([0,cfg.maximumBodyYawRate/z.theta]);
             targetSlack=max(z.margin,z.lambda/2);
-            constraints=[t>=0,Y(3,3)+t==1,0<=slack,slack<=targetSlack*t,Y>=slack*eye(3)];
-            translationReserve=diag(2*floors(1)*[1;0;0;1;0;0]-loss(1:6)-z.lambda);
-            for x=rates
-                H=t*translationReserve-observerInternal.translationDriftForm(Y,x);
-                constraints=[constraints,H>=slack*eye(6)]; %#ok<AGROW>
+            base=[t>=0,Y(3,3)+t==1,0<=slack,slack<=targetSlack*t,Y>=slack*eye(3)];
+            % Prefer the explicit common bound when it supplies a strict metric.
+            % Near the boundary, recover three budgets jointly with the metric.
+            recovered=false;
+            for allocate=[false,true]
+                scaledBudget=t*budget;
+                constraints=base;
+                if allocate
+                    scaledBudget=sdpvar(3,1);
+                    constraints=[constraints,diag(scaledBudget)>=t*gram];
+                end
+                entry=[t*(2*floors(1)-loss(1)-z.lambda);-t*z.lambda-scaledBudget(2:3)];
+                reserveMatrix=diag([entry;entry]);
+                constraints=[constraints,t*headingLimit-scaledBudget(1)>=slack]; %#ok<AGROW>
+                for x=rates
+                    constraints=[constraints,reserveMatrix-observerInternal.translationDriftForm(Y,x)>=slack*eye(6)]; %#ok<AGROW>
+                end
+                result=optimize(constraints,-slack,options);
+                if ~ismember(result.problem,[0,4]) || ~(value(t)>0),continue;end
+                Pp=value(Y)/value(t);
+                if allocate
+                    budget=value(scaledBudget)/value(t);
+                    if ~all(isfinite(budget)),continue;end
+                    % Cover numerical residual in the solved budget cone.
+                    budget=budget+max(0,-min(eig(diag(budget)-gram)))+32*eps(max(1,norm(budget)));
+                end
+                loss=observerInternal.directionalLoss(inputs,z.theta,budget);
+                headingReserve=headingLimit-budget(1);
+                translationReserve=diag(2*floors(1)*[1;0;0;1;0;0]-loss(1:6)-z.lambda);
+                if ~all(isfinite(Pp),'all') || min(eig(Pp))<=0,continue;end
+                G=cell(size(rates));reserve=headingReserve;
+                for j=1:numel(rates)
+                    G{j}=translationReserve-observerInternal.translationDriftForm(Pp,rates(j));
+                    reserve=min(reserve,min(eig(G{j})));
+                end
+                recovered=reserve>0;
+                if recovered,break;end
             end
-            result=optimize(constraints,-slack,options);
-            assert(ismember(result.problem,[0,4]) && value(t)>0,'VehicleLocalization:InfeasibleInvariantDesign', ...
-                'Translation endpoint solve failed: %s.',result.info);
-            Pp=value(Y)/value(t);
-            assert(all(isfinite(Pp),'all') && min(eig(Pp))>0, ...
-                'VehicleLocalization:InfeasibleInvariantDesign','Invalid translation metric.');
+            assert(recovered,'VehicleLocalization:InfeasibleInvariantDesign','No strict regional endpoint metric was recovered.');
             % Reserve half the endpoint and heading slack for the full inequality.
-            G=cell(size(rates));
-            reserve=headingReserve;
-            for j=1:numel(rates)
-                G{j}=translationReserve-observerInternal.translationDriftForm(Pp,rates(j));
-                reserve=min(reserve,min(eig(G{j})));
-            end
-            assert(reserve>0,'VehicleLocalization:InfeasibleInvariantDesign', ...
-                'The returned translation metric fails a strict endpoint inequality.');
             shift=z.lambda+reserve/2;
             q=[Pp(:,3);zeros(3,1)];
             compliance=0;
@@ -294,7 +308,7 @@ classdef localizationSupport
             b=-(shift+a^2/headingSlack+coupling^2*compliance)/2;
             Ppsi=[a,b;b,a+2*b^2/a];
             design=struct('P',blkdiag(Pp,Pp,Ppsi),'lambda',z.lambda, ...
-                'inputs',inputs,'solverStatus',result.problem,'solverInfo',string(result.info));
+                'inputs',inputs,'motionBudget',budget,'solverStatus',result.problem,'solverInfo',string(result.info));
             design.verification=localizationSupport.verifyInvariantDesign(design,cfg);
             assert(design.verification.certified,'VehicleLocalization:InfeasibleInvariantDesign', ...
                 'Recovered full metric fails the coupling check (upper bound %.9g).', ...
@@ -312,7 +326,14 @@ classdef localizationSupport
             % physical coupling, including intermediate rates and directions.
             rates=unique([0,cfg.maximumBodyYawRate]);
             coupling=2*(cfg.iss.maximumAcceleration+cfg.maximumBodyYawRate*cfg.iss.maximumSpeed);
-            loss=observerInternal.directionalLoss(localizationSupport.invariantInputs(cfg),z.theta);
+            inputs=localizationSupport.invariantInputs(cfg);
+            [loss,gram,budget]=observerInternal.directionalLoss(inputs,z.theta);
+            if isfield(design,'motionBudget')
+                budget=design.motionBudget;
+                validateattributes(budget,{'double'},{'real','finite','size',[3,1]});
+                loss=observerInternal.directionalLoss(inputs,z.theta,budget);
+            end
+            coversMotion=min(eig(diag(budget)-gram))>=-32*eps(max(1,norm(gram)));
             sourceWorst=-inf(1,size(strengths,2));
             nominalWorst=sourceWorst;
             for r=rates
@@ -332,12 +353,12 @@ classdef localizationSupport
             eigenvalues=eig((P+P.')/2);
             metricValid=min(eigenvalues)>0 && design.lambda==z.lambda ...
                 && isequal(P,P.') && isequal(P,expected);
-            valid=metricValid && worst<0;
+            valid=metricValid && coversMotion && worst<0;
             nominalValid=metricValid && max(nominalWorst)<0;
             yawRateGain=NaN;
             if valid
                 % The rate diagonal of the inverse is the reciprocal Schur pivot.
-                yawRateGain=z.theta/(P(8,8)-(P(7,8)/sqrt(P(7,7)))^2);
+                yawRateGain=1/(P(8,8)-(P(7,8)/sqrt(P(7,7)))^2);
             end
             scope="Local continuous-time certificate for the physical pose and motion outputs, conditional on the configured map curvature loss, heading radius, planar measurement modes, operating domain and small disturbances under complete GNSS, informative LiDAR, or their combination. The lateral design domain and the sampled observer require separate checks.";
             v=struct('certified',valid,'nominalFusionLmiVerified',nominalValid,'worstVertexEigenvalue',worst, ...
@@ -363,7 +384,7 @@ classdef localizationSupport
             v=localizationSupport.verifyInvariantDesign(h,cfg);
             assert(v.certified,'VehicleLocalization:InfeasibleInvariantDesign','Temporary gains fail the recovered-metric certificate.');
             toPhysical=diag(theta.^[1,2,3,1,2,3,1,2]);
-            E=eye(8);L=toPhysical*(h.P\[E(:,[1,4,7]),E(:,8)/theta]);
+            E=eye(8);L=toPhysical*(h.P\[E(:,[1,4,7]),E(:,8)/theta^2]);
             matched=struct('P',h.P,'T',toPhysical,'theta',theta,'scalingExponents',[1;2;3;1;2;3;1;2], ...
                 'metricSource',"Real translation endpoint LMIs with yaw completion");
             runtime=struct('kind',cfg.kind,'P',h.P,'theta',theta,'toPhysical',toPhysical, ...
@@ -449,7 +470,12 @@ classdef localizationSupport
             E=eye(8);C=E([1,4,7],:);
             vertices=localizationSupport.fusionVertices(cfg);
             inputs=localizationSupport.invariantInputs(cfg);
-            loss=diag(observerInternal.directionalLoss(inputs,inputs.theta));
+            if isfield(cfg,'invariantDesign') && isfield(cfg.invariantDesign,'motionBudget') && ...
+                    isequaln(cfg.invariantDesign.inputs,inputs) && isequal(cfg.invariantDesign.P,P)
+                loss=diag(observerInternal.directionalLoss(inputs,inputs.theta,cfg.invariantDesign.motionBudget));
+            else
+                loss=diag(observerInternal.directionalLoss(inputs,inputs.theta));
+            end
             blocks=cell(size(vertices,1),size(strengths,2));
             for j=1:size(vertices,1)
                 M=P*localizationSupport.fusionMatrices(cfg,vertices(j,:));

@@ -75,7 +75,10 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) independentHeadingTest
             testCase.verifyTrue(all(isnan(a.diagnostics.independentHeadingInnovation(gap))));
             testCase.verifyEqual(find(a.diagnostics.gnssPoseValid),[1;numel(t)]);
             testCase.verifyTrue(all(a.diagnostics.upstreamYawRateValid(gap)));
-            testCase.verifyGreaterThan(a.headingUnwrapped(gap(end)),.05);
+            zeroRate=l;zeroRate.yawRate(:)=0;
+            control=runFullLocalizationObserver(aligned,c,LateralInputs=zeroRate);
+            testCase.verifyGreaterThan(a.headingUnwrapped(gap(end)),control.headingUnwrapped(gap(end)));
+            testCase.verifyGreaterThan(a.yawRate(gap(end)),control.yawRate(gap(end)));
             testCase.verifyLessThan(abs(a.position(gap(end),1)-12*t(gap(end))),.1);
         end
         function headingCorrectsBothAngularStatesWithoutARateMeasurement(testCase)
@@ -159,7 +162,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) independentHeadingTest
         function intermittentGnssUsesOneDesign(testCase)
             [data,c,l]=fixture();d=localizationSupport.runtime(c);
             testCase.verifySize(d.linearOutputGain,[8,4]);
-            expected=d.toPhysical(7:8,7:8)*(d.P(7:8,7:8)\diag([1,1/d.theta]));
+            expected=d.toPhysical(7:8,7:8)*(d.P(7:8,7:8)\diag([1,1/d.theta^2]));
             testCase.verifyEqual(d.linearOutputGain(7:8,3:4),expected,RelTol=1e-13);
             testCase.verifyEqual(d.linearOutputGain(1:6,3:4),zeros(6,2));
             t=data.highRate.time;frames=(0:numel(t)-1).';

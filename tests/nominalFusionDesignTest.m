@@ -14,7 +14,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) nominalFusionDesignTes
             c=freshObserverTestConfig();d=c.invariantDesign;r=localizationSupport.runtime(c);
             E=eye(8);theta=r.theta;
             testCase.verifyEqual(r.linearOutputGain(:,1:3),r.toPhysical*(d.P\E(:,[1,4,7])),AbsTol=1e-13);
-            testCase.verifyEqual(r.linearOutputGain(:,4),(r.toPhysical/theta)*(d.P\E(:,8)),AbsTol=1e-13);
+            testCase.verifyEqual(r.linearOutputGain(:,4),(r.toPhysical/theta^2)*(d.P\E(:,8)),AbsTol=1e-13);
             testCase.verifyEqual(d.verification.matrixInequalities,2);
             source=d.verification.nominalFusion.worstEigenvalue;
             testCase.verifyLessThan([source.gnssOnly,source.lidarOnly,source.both],zeros(1,3));
@@ -48,17 +48,15 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) nominalFusionDesignTes
         function directionalBoundaryAndRecoveredMetric(testCase)
             c=mncavFullObserverConfig();
             region=globalObserverHighGainRegion(c);
-            testCase.verifyEqual(region.thetaInfimum,1.4652016,AbsTol=2e-5);
-            c.invariantObserver.theta=1.464;
+            testCase.verifyEqual(region.thetaInfimum,0.9504622,AbsTol=2e-5);
+            c.invariantObserver.theta=.948;
             testCase.verifyError(@()synthesizeMncavInvariantDesign(c),'VehicleLocalization:InfeasibleInvariantDesign');
-            c.invariantObserver.theta=1.466;
+            c.invariantObserver.theta=.953;
             ready=freshObserverTestConfig(c);
             verifyPhysicalDomain(testCase,ready);
-            % The nominal metric at 1.3 passes the nominal LMI only.
-            c.invariantObserver.theta=1.3;
-            base=c;base.invariantObserver.mapCurvatureLoss=0;base.invariantObserver.headingRadiusRad=0;
-            nominal=freshObserverTestConfig(base);
-            v=localizationSupport.verifyInvariantDesign(nominal.invariantDesign,c);
+            d=ready.invariantDesign;
+            d.motionBudget=zeros(3,1);
+            v=localizationSupport.verifyInvariantDesign(d,c);
             testCase.verifyTrue(v.nominalFusionLmiVerified);
             testCase.verifyFalse(v.directionalLoss.lmiVerified);
         end
@@ -77,6 +75,15 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) nominalFusionDesignTes
             testCase.verifyError(@()localizationSupport.runtime(c),'VehicleLocalization:StaleInvariantDesign');
             testCase.verifyEqual(globalObserverHighGainRegion(c).thetaInfimum,.894936,AbsTol=2e-5);
         end
+        function uniformLossUsesTheFixedGainInBothGainRanges(testCase)
+            cfg=mncavFullObserverConfig();inputs=localizationSupport.invariantInputs(cfg);
+            for theta=[.6,1,4,40]
+                [~,~,b]=observerInternal.directionalLoss(inputs,theta);
+                expected=inputs.headingRadiusRad^2/(2*theta)*(1+ ...
+                    inputs.iss.maximumSpeed^2/(4*theta^2)+inputs.iss.maximumAcceleration^2/(4*theta^4));
+                testCase.verifyEqual(b,expected*ones(3,1),RelTol=2e-15);
+            end
+        end
         function finiteCouplingChangesCompletionAndZeroRateNeedsOneLmi(testCase)
             c=mncavFullObserverConfig();
             c.iss.maximumAcceleration=12;c.iss.maximumSpeed=30;
@@ -87,6 +94,8 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) nominalFusionDesignTes
             testCase.verifyEqual(cfg.invariantDesign.verification.matrixInequalities,1);
             boundary=globalObserverHighGainRegion(c).thetaInfimum;
             testCase.verifyGreaterThan(boundary,0);
+            smallRate=c;smallRate.maximumBodyYawRate=1e-5;
+            testCase.verifyEqual(globalObserverHighGainRegion(smallRate).thetaInfimum,boundary,AbsTol=3e-4);
             c.invariantObserver.theta=.999*boundary;
             testCase.verifyError(@()synthesizeMncavInvariantDesign(c),'VehicleLocalization:InfeasibleInvariantDesign');
             c.invariantObserver.theta=1.001*boundary;
@@ -181,8 +190,12 @@ function verifyPhysicalDomain(testCase,cfg)
     T=diag(theta.^[1,2,3,1,2,3,1,2]);E=eye(8);C=E([1,4,7],:);
     bounds=localizationSupport.poseSourceBounds(cfg);
     z=cfg.invariantObserver;partial=double(z.allowPartialPlanarBlocks);
-    delta=.5*z.headingRadiusRad^2*(partial+cfg.iss.maximumSpeed^2/(4*theta^2)+cfg.iss.maximumAcceleration^2/(4*theta^4));
-    D=z.mapCurvatureLoss*(C.'*C)+delta*diag([0,partial,partial,0,partial,partial,1,0]);
+    b=cfg.invariantDesign.motionBudget;
+    V=cfg.iss.maximumSpeed/(2*theta);A=cfg.iss.maximumAcceleration/(2*theta^2);
+    blocks=[V,partial,0;A,0,partial];
+    gram=(z.headingRadiusRad^2/(2*theta))*(blocks.'*blocks);
+    testCase.verifyGreaterThanOrEqual(min(eig(diag(b)-gram)),-1e-12);
+    D=z.mapCurvatureLoss*(C.'*C)+diag([0,b(2),b(3),0,b(2),b(3),b(1),0]);
     testCase.verifyEqual(diag(D),cfg.invariantDesign.verification.directionalLoss.diagonal,AbsTol=1e-13);
     stream=RandStream('mt19937ar','Seed',20261126);
     worst=-Inf;

@@ -23,8 +23,8 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) synchronousLocalizatio
             Q=N*H*(T/d.theta);K=T\d.linearOutputGain;
             y=[.8;0;0;0];ym=[8;0;0;0];yl=y(1:3);
             feedbackGram=I;
-            D=P*(K*C-T\A)*T+d.theta*(Q.'*Q+Cp.'*feedbackGram*Cp);
-            b=P*K*(y-C*x)+Q.'*N*(ym-value)+Cp.'*feedbackGram*(yl-Cp*x);
+            D=P*(K*C-T\A)*T+Q.'*Q+d.theta*Cp.'*feedbackGram*Cp;
+            b=P*K*(y-C*x)+Q.'*N*(ym-value)/d.theta+Cp.'*feedbackGram*(yl-Cp*x);
             expected=x+T*((P+h*D)\(h*b));
             testCase.verifyEqual(r.internalState(2,:).',expected,AbsTol=1e-9);
         end

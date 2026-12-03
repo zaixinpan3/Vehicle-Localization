@@ -37,7 +37,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) invariantVectorIssTest
                 for mask=[1 1 1 1;1 1 0 0;0 0 1 1;1 0 0 1;0 0 0 0].'
                     packet=struct('valid',logical(mask),'value',measured);
                     [Q,res]=localizationSupport.linearizeMotion(xh,packet,design,c);
-                    actual=-2*(Q*(D\(x-xh))).'*(theta*res);
+                    actual=-2*(Q*(D\(x-xh))).'*res;
                     expected=0;
                     for k=1:2
                         idx=2*k-1:2*k; active=logical(mask(idx));
@@ -47,7 +47,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) invariantVectorIssTest
                         else
                             b=(R-A)*trueBody(idx)+angle*J*(trueBody(idx)-estimate(idx))-noise(idx);
                         end
-                        expected=expected+theta^(-2*k)*(-2*norm(d(active)+b(active)/2)^2+norm(b(active))^2/2);
+                        expected=expected+theta^(-2*k-1)*(-2*norm(d(active)+b(active)/2)^2+norm(b(active))^2/2);
                     end
                     testCase.verifyEqual(actual,expected,AbsTol=5e-13);
                 end
