@@ -4,7 +4,7 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
 % motion. No registration replay, optimized pose or registration acceptance is
 % required. Historical motion caches without lateral validity are rejected.
 % BESTPOS is INS aided; scoring uses the corrected same-drive receiver reference.
-% Initialize from the recorded pose at the first synchronized scan.
+% Initialize at the first synchronized scan with valid BESTPOS and HEADING2.
     arguments
         outputFolder (1,1) string="output/mncav_overlap_localization/observer"
         options.MatchingFolder (1,1) string=""
@@ -57,24 +57,35 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
     data=struct('highRate',h,'gnss',gnss,'gnssHeading',receiverHeading,'lidarOverlap',struct('time',calls.timeSeconds, ...
         'map',sourceCache.fixed,'sources',{sourceCache.sources},'valid',true(n,1),'config',overlapConfig));
     [~,cfg]=synthesizeMncavInvariantDesign(mncavFullObserverConfig());
-    [data,lateral,synchronization]=localizationSupport.synchronizeLocalizationInputs(data,lateral,cfg);
+    [aligned,alignedLateral,synchronization]=localizationSupport.synchronizeLocalizationInputs(data,lateral,cfg);
+    first=find(aligned.gnss.valid & aligned.gnssHeading.valid,1);
+    assert(~isempty(first),'VehicleLocalization:MissingInitialGnssPose', ...
+        'Mississippi initialization requires synchronized BESTPOS and HEADING2.');
+    if first>1
+        keep=calls.timeSeconds>=aligned.highRate.time(first);
+        data.lidarOverlap.time=calls.timeSeconds(keep);
+        data.lidarOverlap.sources=sourceCache.sources(keep);
+        data.lidarOverlap.valid=true(nnz(keep),1);
+        [aligned,alignedLateral,synchronization]=localizationSupport.synchronizeLocalizationInputs(data,lateral,cfg);
+    end
+    data=aligned;lateral=alignedLateral;
     h=data.highRate;t=h.time;n=numel(t);
     [covered,sourceIndex]=ismember(t,calls.timeSeconds);
     assert(all(covered),'VehicleLocalization:CoarseCacheMismatch','Source clocks must cover every aligned frame.');
     sourceClouds=sourceCache.sources(sourceIndex);
-    mapCfg=featureMapBuildConfig();
     initialFrame=calls.frame(sourceIndex(1));
-    initialRow=readFramePoseTable(fullfile(root,'data',mapCfg.poseMatchCsvPath),initialFrame);
-    pose=localizationSupport.poseRowToPlanarPose(initialRow);
+    yaw=data.gnssHeading.heading(1);
+    position=localizationSupport.correctGnssOutputPoint(data.gnss.position(1,:),[],yaw,cfg.gnss.outputPoint);
+    pose=[position,yaw];
     rotation=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
     velocity=rotation*[h.longitudinalSpeed(1);lateral.lateralVelocity(1)];
     cfg.initialState=[pose(1);velocity(1);0;pose(2);velocity(2);0;pose(3)];
     data.lidarOverlap=struct('map',sourceCache.fixed,'sources',{sourceClouds},'valid',true(n,1),'config',overlapConfig);
-    native=readtable('output/receiver_reference/corrected_native_reference.csv');
-    reference=interp1(native.time,[native.x,native.y,native.psi],t,'linear');
     timer=tic;
     estimate=runFullLocalizationObserver(data,cfg,LateralInputs=lateral);
     seconds=toc(timer);
+    native=readtable('output/receiver_reference/corrected_native_reference.csv');
+    reference=interp1(native.time,[native.x,native.y,native.psi],t,'linear');
     runs={struct('scenario',"both",'estimate',estimate,'seconds',seconds)};
     d=estimate.diagnostics;
     gnssActive=d.gnssPositionValid | d.independentHeadingValid;
@@ -93,7 +104,7 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
         'velocityAidingFrames',nnz(lateral.velocityValid),'sourceMap',sourceCache.sourceMap,'sourcePreparationSeconds',sum(sourceCache.seconds), ...
         'gnssInformationAddedToLidar',false,'referencePositionInput',false,'zeroLidarProcessingDelay',true, ...
         'offlineSynchronization',true,'gnssOutputPointCalibration',cfg.gnss.outputPoint, ...
-        'initialFrame',initialFrame,'initialization',"Recorded synchronized pose and wheel/lateral velocity at the first aligned scan; acceleration and internal yaw rate start at zero", ...
+        'initialFrame',initialFrame,'initialization',"First synchronized BESTPOS and HEADING2 pose at the calibrated vehicle point, with measured wheel/lateral velocity", ...
         'limitations',"Same-drive map and reference; INS-aided BESTPOS correlated with reference; offline motion reconstruction"), ...
         'design',runs{1}.estimate.observer,'metrics',metrics);
     wheel=prepared.wheelVelocity;
