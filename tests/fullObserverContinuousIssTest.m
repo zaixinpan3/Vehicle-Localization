@@ -80,6 +80,27 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverContinuous
             testCase.verifyLessThan(shifted,0);
         end
 
+        function reflectionSdpRecoversTheInteriorLimitedMargin(testCase)
+            [base,linear,quadratic,p3]=directionalFixture();
+            cfg=freshObserverTestConfig();
+            options=observerInternal.globalSolverOptions(cfg.invariantObserver.solver);
+            lambda=sdpvar(1);
+            cones=observerInternal.motionIntervalConstraints(base-lambda*eye(10),linear,quadratic);
+            result=optimize(cones,-lambda,options);
+            testCase.verifyEqual(result.problem,0);
+            verified=observerInternal.motionRateMargin(base,linear,quadratic,p3,2);
+            testCase.verifyEqual(value(lambda),verified,AbsTol=2e-7);
+            testCase.verifyLessThan(value(lambda),.74);
+            modes=cfg.invariantDesign.verification.motionDissipation;
+            m=modes.masks;
+            both=xor(m(:,1),m(:,2)) & xor(m(:,3),m(:,4));
+            testCase.verifyEqual(nnz(both),8);
+            solve=cfg.invariantDesign.motionOptimization;
+            testCase.verifyEqual(solve.masks,m);
+            testCase.verifyLessThan(max(abs(solve.solverObjective(both)-modes.margin(both))),2e-6);
+            testCase.verifyGreaterThan(min(modes.margin(both)-modes.zeroPlanarCreditMargin(both)),1e-3);
+        end
+
         function aSingleCreditPreservesTheIsotropicMinimum(testCase)
             [base,linear,quadratic,p3]=directionalFixture();
             base(4:6,4:6)=base(1:3,1:3);

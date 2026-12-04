@@ -117,6 +117,36 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) nominalFusionDesignTes
             testCase.verifyEqual(globalObserverHighGainRegion(c).thetaInfimum,0);
             verifyPhysicalDomain(testCase,cfg);
         end
+        function zeroRateSelectionUsesTheHeadingReserve(testCase)
+            cfg=mncavFullObserverConfig();
+            cfg.maximumBodyYawRate=0;
+            cfg.invariantObserver.mapCurvatureLoss=0;
+            z=cfg.invariantObserver;
+            floor=min(localizationSupport.poseSourceBounds(cfg),[],2);
+            H=2*floor(3)-z.lambda;
+            for bounds=[15,2;0,2;15,0;0,0].'
+                cfg.iss.maximumSpeed=bounds(1);
+                cfg.iss.maximumAcceleration=bounds(2);
+                [region,theta]=globalObserverHighGainRegion(cfg);
+                beta=z.headingRadiusRad^2*bounds.^2/8;
+                if any(beta)
+                    x=1/theta;
+                    testCase.verifyEqual(4*beta(1)*x^3+6*beta(2)*x^5,H,AbsTol=1e-11);
+                    testCase.verifyGreaterThan(theta,region.thetaInfimum);
+                else
+                    testCase.verifyEqual([region.thetaInfimum,theta],[0,z.lambda]);
+                end
+            end
+            cfg.iss.maximumAcceleration=2;
+            testCase.verifyEqual(localizationSupport.fusionVertices(cfg),zeros(1,4));
+            state=[0;1;2;0;2;1;.3;1.2];
+            predicted=localizationSupport.predict(state,.1,cfg);
+            testCase.verifyEqual(predicted([3,6]),state([3,6]),AbsTol=1e-14);
+            cfg.invariantObserver.headingRadiusRad=0;
+            d=freshObserverTestConfig(cfg).invariantDesign;
+            testCase.verifyTrue(d.verification.certified);
+            testCase.verifyFalse(d.verification.operatingSet.positiveHeadingRadius);
+        end
         function equalityAtEitherPoseFloorExcludesEveryGain(testCase)
             c=mncavFullObserverConfig();
             for floors=[.25,.8;.9,.1].'
@@ -218,6 +248,10 @@ function verifyPhysicalDomain(testCase,cfg)
         a=cfg.iss.maximumAcceleration*[direction(2);-direction(1)];
         state=[0;v(1);a(1);0;v(2);a(2);phi;r];
         F=localizationSupport.secants(state,state,cfg);
+        if cfg.maximumBodyYawRate==0
+            % The admissible true rate and the saturated predictor rate both vanish.
+            F([3,6],:)=0;
+        end
         A=(T\F)*T/theta;
         for strength=bounds
             H=P*A+A.'*P-2*C.'*diag(strength)*C+D+cfg.invariantObserver.lambda*E;

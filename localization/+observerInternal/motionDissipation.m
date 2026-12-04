@@ -11,6 +11,8 @@ function certificate=motionDissipation(design,cfg,options)
     n=size(masks,1);
     if solve
         eta=zeros(n,2);
+        solverCode=nan(n,1);
+        solverObjective=nan(n,1);
     else
         eta=design.motionRetention;
         validateattributes(eta,{'double'},{'real','finite','size',[n,2],'>=',0,'<',1});
@@ -18,7 +20,7 @@ function certificate=motionDissipation(design,cfg,options)
     floor=min(localizationSupport.poseSourceBounds(cfg),[],2);
     speed=[cfg.iss.maximumSpeed/z.theta;cfg.iss.maximumAcceleration/z.theta^2];
     omega=cfg.maximumBodyYawRate/z.theta;
-    coupling=2*(cfg.iss.maximumAcceleration+cfg.maximumBodyYawRate*cfg.iss.maximumSpeed)/z.theta^2;
+    coupling=localizationSupport.yawCouplingBound(cfg)/z.theta^2;
     P=design.P(1:3,1:3);
     U=coupling*kron(eye(2),P(:,3));
     drift0=observerInternal.translationDriftForm(P,0,0);
@@ -51,6 +53,8 @@ function certificate=motionDissipation(design,cfg,options)
             mirror=find(all(masks(1:k-1,:)==mask([2,1,4,3,5]),2),1);
             if ~isempty(mirror)
                 eta(k,:)=eta(mirror,:);
+                solverCode(k)=solverCode(mirror);
+                solverObjective(k)=solverObjective(mirror);
             else
                 active=present;
                 if nnz(partial)==1
@@ -59,8 +63,9 @@ function certificate=motionDissipation(design,cfg,options)
                     active=present & ~partial;
                 end
                 if any(active)
-                    eta(k,:)=optimizeFractions(base,linear,quadratic,mask,active,speed, ...
-                        z.theta,options,verify,zeroMargin(k));
+                    [eta(k,:),solverCode(k),solverObjective(k)]=optimizeFractions( ...
+                        base,linear,quadratic,mask,active,speed,z.theta,options,verify, ...
+                        zeroMargin(k),all(partial));
                 end
             end
         end
@@ -69,10 +74,16 @@ function certificate=motionDissipation(design,cfg,options)
     end
     certificate=struct('masks',masks,'retention',eta,'margin',margin, ...
         'zeroPlanarCreditMargin',zeroMargin,'commonMargin',min(margin));
+    if solve
+        % NaN indicates a mask handled analytically. Solver objectives are
+        % numerical estimates. The independent check supplies each margin.
+        certificate.optimization=struct('masks',masks,'solverCode',solverCode, ...
+            'solverObjective',solverObjective);
+    end
 end
 
-function selected=optimizeFractions(base,linear,quadratic,mask,active,speed, ...
-        theta,options,verify,best)
+function [selected,solverCode,objective]=optimizeFractions(base,linear,quadratic,mask,active,speed, ...
+        theta,options,verify,best,doublePartial)
     selected=zeros(1,2);
     fraction=sdpvar(2,1);cost=sdpvar(2,1);lambda=sdpvar(1);
     constraints=[fraction>=0,cost>=0];
@@ -84,26 +95,22 @@ function selected=optimizeFractions(base,linear,quadratic,mask,active,speed, ...
         end
     end
     shifted=base+diag(allocation(mask,speed,theta,fraction,cost))-lambda*eye(10);
-    constraints=[constraints,shifted>=0,shifted+linear+quadratic>=0];
-    rates=[0,1];
-    % Each exchange uses a point on the rate curve. Only checked fractions
-    % enter the certificate, including when the solver stops early.
-    for iteration=1:20
-        result=optimize(constraints,-lambda,options);
-        candidate=max(0,value(fraction)).*active;
-        if ~ismember(result.problem,[0,4]) || any(~isfinite(candidate) | candidate>=1)
-            break
-        end
-        [bound,x]=verify(candidate);
-        if bound>best
-            best=bound;
-            selected=candidate.';
-        end
-        if value(lambda)-bound<=1e-7*max(1,abs(bound)) || any(abs(rates-x)<1e-10)
-            break
-        end
-        rates(end+1)=x; %#ok<AGROW>
-        constraints=[constraints,shifted+x*linear+x^2*quadratic>=0]; %#ok<AGROW>
+    if ~any(linear(:)) && ~any(quadratic(:))
+        interval=(shifted>=0);
+    elseif doublePartial
+        % Equilibrate the lifted matrices before introducing the Gram variables.
+        scale=diag(1./sqrt(max(1,abs(diag(base)))));
+        interval=observerInternal.motionIntervalConstraints(scale*shifted*scale, ...
+            scale*linear*scale,scale*quadratic*scale);
+    else
+        interval=[shifted>=0,shifted+linear+quadratic>=0];
+    end
+    result=optimize([constraints,interval],-lambda,options);
+    solverCode=result.problem;
+    objective=value(lambda);
+    candidate=max(0,value(fraction)).*active;
+    if ismember(solverCode,[0,4]) && all(isfinite(candidate) & candidate<1) && verify(candidate)>best
+        selected=candidate.';
     end
 end
 

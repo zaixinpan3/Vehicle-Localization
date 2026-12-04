@@ -20,20 +20,20 @@ function [region,theta]=globalObserverHighGainRegion(cfg)
     acceleration=inputs.iss.maximumAcceleration/2;
     speedScale=((radius*speed)^2/(2*heading))^(1/3);
     accelScale=((radius*acceleration)^2/(2*heading))^(1/5);
+    scale=max([rate,speedScale,accelScale]);
     if rate==0
         % At zero rate the chain permits arbitrary finite derivative losses.
         % Only the infimum heading loss can constrain the boundary.
-        if radius==0
+        if scale==0
             region.thetaInfimum=0;
-            theta=inputs.lambda; % No rate or curvature scale remains in this case.
+            theta=inputs.lambda; % Scale convention when the balance objective is unbounded.
         else
-            cost=@(x)radius^2/2*(speed^2*x.^3+acceleration^2*x.^5);
-            hi=1/max(speedScale,accelScale);
-            region.thetaInfimum=1/fzero(@(x)cost(x)-heading,[0,2*hi]);
+            % y=scale/theta bounds both positive roots by one.
+            v=(speedScale/scale)^3;
+            a=(accelScale/scale)^5;
+            region.thetaInfimum=scale/fzero(@(y)v*y^3+a*y^5-1,[0,1]);
             if nargout>1
-                % Stationary point of x*(heading-cost(x)), where x=1/theta.
-                slope=@(x)heading-radius^2/2*(4*speed^2*x.^3+6*acceleration^2*x.^5);
-                theta=1/fzero(slope,[0,2*hi]);
+                theta=scale/fzero(@(y)4*v*y^3+6*a*y^5-1,[0,1]);
             end
         end
         return
@@ -45,7 +45,6 @@ function [region,theta]=globalObserverHighGainRegion(cfg)
     partial=double(inputs.allowPartialPlanarBlocks);
     % A positive change of variable t=scale/theta keeps the same cones and
     % prevents ill-conditioned divisions as the physical yaw bound tends to zero.
-    scale=max([rate,speedScale,accelScale]);
     ratio=rate/scale;
     lv=[radius*speed/scale;radius*ratio*partial;0];
     la=[(radius*acceleration/scale)/scale;0;radius*ratio^2*partial];

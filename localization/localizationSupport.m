@@ -224,10 +224,10 @@ classdef localizationSupport
             if ~isempty(z.theta)
                 validateattributes(z.theta,{'double'},{'scalar','real','finite','positive'});
             end
-            validateattributes([z.lambda,z.margin,cfg.iss.maximumSpeed, ...
+            validateattributes([z.lambda,z.margin, ...
                 cfg.iss.minimumPositionStrength,cfg.iss.minimumHeadingStrength], ...
                 {'double'},{'real','finite','positive'});
-            validateattributes([cfg.iss.maximumAcceleration,cfg.maximumBodyYawRate],{'double'},{'real','finite','nonnegative'});
+            validateattributes([cfg.iss.maximumSpeed,cfg.iss.maximumAcceleration,cfg.maximumBodyYawRate],{'double'},{'real','finite','nonnegative'});
             inputs=struct('architecture',"real-endpoints-solved-scale-v6",'theta',z.theta, ...
                 'lambda',z.lambda,'margin',z.margin,'solver',z.solver, ...
                 'iss',cfg.iss,'bodyYawRateBound',cfg.maximumBodyYawRate);
@@ -317,7 +317,7 @@ classdef localizationSupport
             for j=1:numel(G)
                 compliance=max(compliance,q.'*((G{j}-reserve/2*eye(6))\q));
             end
-            coupling=2*(cfg.iss.maximumAcceleration+cfg.maximumBodyYawRate*cfg.iss.maximumSpeed)/z.theta^2;
+            coupling=localizationSupport.yawCouplingBound(cfg)/z.theta^2;
             headingSlack=headingReserve-reserve/2;
             % Reserve half the heading pivot for its first metric diagonal.
             % The last diagonal minimizes cond(Ppsi) for the chosen a,b.
@@ -328,6 +328,7 @@ classdef localizationSupport
                 'inputs',inputs,'scaleSelection',selection,'motionBudget',budget,'solverStatus',result.problem,'solverInfo',string(result.info));
             allocation=observerInternal.motionDissipation(design,cfg,options);
             design.motionRetention=allocation.retention;
+            design.motionOptimization=allocation.optimization;
             design.verification=localizationSupport.verifyInvariantDesign(design,cfg);
             assert(design.verification.certified,'VehicleLocalization:InfeasibleInvariantDesign', ...
                 'Recovered full metric fails the coupling check (upper bound %.9g).', ...
@@ -344,7 +345,7 @@ classdef localizationSupport
             % is concave in squared rate. These two full matrices bound every
             % physical coupling, including intermediate rates and directions.
             rates=unique([0,cfg.maximumBodyYawRate]);
-            coupling=2*(cfg.iss.maximumAcceleration+cfg.maximumBodyYawRate*cfg.iss.maximumSpeed);
+            coupling=localizationSupport.yawCouplingBound(cfg);
             inputs=localizationSupport.invariantInputs(cfg);
             [loss,gram,budget]=observerInternal.directionalLoss(inputs,z.theta);
             if isfield(design,'motionBudget')
@@ -380,12 +381,16 @@ classdef localizationSupport
                 yawRateGain=1/(P(8,8)-(P(7,8)/sqrt(P(7,7)))^2);
             end
             scope="Local continuous-time certificate for the physical pose and motion outputs, conditional on the configured map curvature loss, heading radius, planar measurement modes, operating domain and small disturbances under complete GNSS, informative LiDAR, or their combination. The lateral design domain and the sampled observer require separate checks.";
+            if inputs.headingRadiusRad==0
+                scope="Algebraic gain and motion-margin certificate at zero heading radius. Local pose-neighborhood ISS requires a positive heading radius.";
+            end
             v=struct('certified',valid,'nominalFusionLmiVerified',nominalValid,'worstVertexEigenvalue',worst, ...
                 'vertices',vertices,'matrixInequalities',count, ...
                 'minimumEigenvalueP',min(eigenvalues),'maximumEigenvalueP',max(eigenvalues), ...
                 'intrinsicRateState',true,'zeroSpeedDivision',false,'zeroSpeedCertified',false, ...
                 'actualOverlapCertified',false,'operatingSet',struct('assumedInvariant',true, ...
-                    'invarianceVerified',false,'speedInterval',[0,cfg.iss.maximumSpeed],'nonlinearConclusionConditional',true), ...
+                    'invarianceVerified',false,'speedInterval',[0,cfg.iss.maximumSpeed], ...
+                    'positiveHeadingRadius',inputs.headingRadiusRad>0,'nonlinearConclusionConditional',true), ...
                 'nominalFusion',struct('certified',nominalValid,'vertices',vertices,'matrixInequalities',count, ...
                     'coversGnssAbsent',nominalValid,'completeGnssPose',true,'coversZeroLidarInformation',nominalValid, ...
                     'worstEigenvalue',struct('gnssOnly',nominalWorst(1),'lidarOnly',nominalWorst(2),'both',nominalWorst(3))), ...
@@ -454,13 +459,23 @@ classdef localizationSupport
         end
 
         %% Nominal fusion coefficient polytope
+        function bound=yawCouplingBound(cfg,rateMagnitude)
+        % Unscaled jerk-error column. At zero rate bound the saturation is constant.
+            if nargin<2,rateMagnitude=cfg.maximumBodyYawRate;end
+            if cfg.maximumBodyYawRate==0
+                bound=zeros(size(rateMagnitude));
+            else
+                bound=2*(cfg.iss.maximumAcceleration+cfg.iss.maximumSpeed*rateMagnitude);
+            end
+        end
+
         function vertices=fusionVertices(cfg)
         % After orthogonal congruence only |r| and the norm of the rate column
         % matter. The chord and three tangents enclose the lifted parabola.
             R=cfg.maximumBodyYawRate;V=cfg.iss.maximumSpeed;A=cfg.iss.maximumAcceleration;
             validateattributes([R,V,A],{'double'},{'real','finite','nonnegative'});
             rate=R*[0;1/4;3/4;1];squaredRate=R^2*[0;0;1/2;1];
-            vertices=unique([rate,squaredRate,2*(A+V*rate),zeros(4,1)],'rows','stable');
+            vertices=unique([rate,squaredRate,localizationSupport.yawCouplingBound(cfg,rate),zeros(4,1)],'rows','stable');
         end
 
         function f=fusionFeatures(v,a,r)
