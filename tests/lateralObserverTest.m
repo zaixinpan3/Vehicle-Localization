@@ -66,10 +66,31 @@ classdef lateralObserverTest < matlab.unittest.TestCase
             testCase.verifySize(design.vertexLyapunovMatrices, [2, 2, 3]);
             testCase.verifyLessThan(testCase.maximumCertificateEigenvalue(design), 0);
             testCase.verifyLessThan(design.maximumCertificateEigenvalue, 0);
-            testCase.verifyEqual(design.certificateDomain.numLmis, 12);
+            testCase.verifyEqual(design.certificateDomain.numLmis, 8);
+            testCase.verifyEqual(design.certificateDomain.numRateVertices, 2);
+        end
 
-            testCase.verifyEqual(design.certificateDomain.numRateVertices, 4);
-
+        function sharedWeightsRecoverSpeedAndRate(testCase)
+            poly = lateralObserverSupport.buildSchedulingPolytope([2,17]);
+            rates = [-3,5];
+            domain = lateralObserverSupport.buildCertificateDomain(testCase.CurrentDesign.model,poly,rates);
+            a = poly.speedRange(1); b = poly.speedRange(2);
+            d = [a^2; a*(a+2*b)/3; b*(2*a+b)/3; b^2];
+            testCase.verifyGreaterThanOrEqual(min(domain.metricCoordinates,[],'all'),0);
+            testCase.verifyEqual(sum(domain.metricCoordinates),ones(1,4),AbsTol=1e-14);
+            testCase.verifyLessThan(max(domain.metricCoordinates(3,:)),1);
+            for t = linspace(0,1,51)
+                v = (1-t)*a+t*b;
+                eta = d.*[(1-t)^3; 3*t*(1-t)^2; 3*t^2*(1-t); t^3]/v^2;
+                testCase.verifyEqual(sum(eta),1,AbsTol=1e-14);
+                testCase.verifyEqual(domain.rho*eta,[v;1/v],AbsTol=1e-13);
+                for mu = [0,.23,1]
+                    q = rates*[1-mu;mu];
+                    corners = (1-mu)*domain.coordinateRateVertices(:,1,:) + mu*domain.coordinateRateVertices(:,2,:);
+                    testCase.verifyEqual(reshape(corners,3,4)*eta, ...
+                        lateralObserverSupport.schedulingCoordinateRates(poly,v,q),AbsTol=1e-13);
+                end
+            end
         end
 
         function coordinateTransportPrecedesAlgebraicSideslip(testCase)
@@ -585,7 +606,7 @@ classdef lateralObserverTest < matlab.unittest.TestCase
             design = testCase.CurrentDesign;
             resolved = designLateralObserverGains(design.cfg);
 
-            testCase.verifyEqual(resolved.certificateMethod, "column-affine-expanded-iss-free-distributed-v12");
+            testCase.verifyEqual(resolved.certificateMethod, "column-affine-coupled-iss-v13");
             testCase.verifyEqual(resolved.issGain, design.issGain, RelTol=1.0e-4);
             testCase.verifyEqual(resolved.vertexGains, design.vertexGains, AbsTol=1.0e-4);
             testCase.verifyTrue(resolved.solverSolved);

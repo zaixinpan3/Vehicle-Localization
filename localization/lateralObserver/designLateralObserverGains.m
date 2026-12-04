@@ -4,7 +4,7 @@ function design = designLateralObserverGains(cfg)
 % Schedule P(v) independently of Y(v) = X*L(v), with a common invertible X.
 % The acceleration column is X^(-1)*G/v, jointly optimized for noise and process error.
 % The yaw column remains affine in v and is synthesized jointly with P.
-% Twelve expanded LMIs use v*(1/v)=1 only on the physical curve, including
+% Eight coupled LMIs use v*(1/v)=1 only on the physical curve, including
 % the affine noise extension at auxiliary vertices and the derivative Pdot.
 % Each LMI is 8-by-8 for the linear LPV model with process disturbances.
     if nargin < 1 || isempty(cfg)
@@ -22,8 +22,8 @@ function design = designLateralObserverGains(cfg)
 
     variables = synthesisVariables();
     gainSquared = sdpvar(1, 1);
-    [constraints, blocks, noiseMatrices] = certificateConstraints( ...
-        variables, gainSquared, domain, model, polytope, sigma, cfg.synthesis);
+    [constraints, blocks] = certificateConstraints( ...
+        variables, gainSquared, domain, model, sigma, cfg.synthesis);
     objective = gainSquared;
     diagnostics = optimize(constraints, objective, options);
     assert(diagnostics.problem == 0, ...
@@ -38,18 +38,21 @@ function design = designLateralObserverGains(cfg)
     design.model = model;
     design.polytope = polytope;
     design.certificateDomain = domain;
-    design.certificateMethod = "column-affine-expanded-iss-free-distributed-v12";
+    design.certificateMethod = "column-affine-coupled-iss-v13";
     design.gainRecoveryMatrix = value(variables.X);
     design.gainBasis = struct('accelerationReciprocal', value(variables.basis.accelerationReciprocal), ...
         'yawConstant', value(variables.basis.yawConstant), 'yawSpeed', value(variables.basis.yawSpeed));
     design.vertexLyapunovMatrices = zeros(2, 2, 3);
     design.vertexY = zeros(2, 2, 3);
     design.vertexGains = zeros(2, 2, 3);
+    design.vertexNoiseBounds = zeros(3,1);
     for idx = 1:3
         design.vertexLyapunovMatrices(:, :, idx) = value(variables.P{idx});
         design.vertexY(:, :, idx) = lateralObserverSupport.evaluateLateralGainBasis( ...
             design.gainBasis, polytope.vertices(:, idx));
         design.vertexGains(:, :, idx) = design.gainRecoveryMatrix\design.vertexY(:, :, idx);
+        noise = [design.gainBasis.accelerationReciprocal, design.vertexY(:,2,idx)]*diag(sigma);
+        design.vertexNoiseBounds(idx) = norm(design.gainRecoveryMatrix\noise,2);
     end
     design.decayRate = double(cfg.synthesis.decayRate);
     design.dilationTimeScale = double(cfg.synthesis.dilationTimeScale);
@@ -58,7 +61,6 @@ function design = designLateralObserverGains(cfg)
     design.processDistribution = double(cfg.synthesis.processDistribution);
     design.measurementErrorScale = sigma;
     % Recovered input norms require no lower bound on Sym(X).
-    design.vertexNoiseBounds = cellfun(@(S) norm(design.gainRecoveryMatrix\value(S), 2), noiseMatrices);
     design.uniformNoiseGainNormBound = max(design.vertexNoiseBounds);
     design.maxVertexGainNorm = max(arrayfun(@(idx) norm(design.vertexGains(:, :, idx)), 1:3));
     design.uniformGainNormBound = design.maxVertexGainNorm;
@@ -70,6 +72,7 @@ function design = designLateralObserverGains(cfg)
     design.errorBound = design.issGain/sqrt(2*design.decayRate);
     design.cfg = cfg;
     design.solverSolved = diagnostics.problem == 0;
+    design.solverSeconds = diagnostics.solvertime;
     design.solverInfo = string(diagnostics.info);
 end
 
@@ -114,9 +117,9 @@ function variables = synthesisVariables()
         'yawConstant', sdpvar(2, 1, 'full'), 'yawSpeed', sdpvar(2, 1, 'full'));
 end
 
-function [constraints, blocks, noiseMatrices] = certificateConstraints( ...
-        variables, gainSquared, domain, model, polytope, sigma, cfg)
-% certificateConstraints Jointly affine expanded LMIs, three positions x four rates.
+function [constraints, blocks] = certificateConstraints( ...
+        variables, gainSquared, domain, model, sigma, cfg)
+% certificateConstraints Jointly affine expanded LMIs, four speed controls with two rates at each.
 % On the physical curve, R=X*(A-L*C) and S=X*Bd.
 % A null-space congruence recovers the original P-metric inequality. The
 % off-curve noise extension must use Gq, not v*q*Gq.
@@ -126,24 +129,26 @@ function [constraints, blocks, noiseMatrices] = certificateConstraints( ...
     X = variables.X;
     constraints = [];
     blocks = cell(domain.numLmis, 1);
-    noiseMatrices = cell(3, 1);
     for idx = 1:3
         P = variables.P{idx};
-        rho = polytope.vertices(:, idx);
-        Y = lateralObserverSupport.evaluateLateralGainBasis(variables.basis, rho);
-        R = X*domain.vertexA(:, :, idx) - Y*model.C;
-        speedColumn = variables.basis.accelerationReciprocal;
-        S = [-sigma(1)*speedColumn, -sigma(2)*Y(:, 2)];
-        noiseMatrices{idx} = S;
-        % Process disturbance enters only the state dynamics without output feedthrough.
-        processInjection = X*double(cfg.processDistribution)*processScale;
-        inputBlock = [processInjection, S];
         constraints = [constraints, P >= (1 + margin)*eye(2)]; %#ok<AGROW>
         if isfinite(cfg.pCeiling)
             constraints = [constraints, P <= cfg.pCeiling*eye(2)]; %#ok<AGROW>
         end
+    end
+    processInjection = X*double(cfg.processDistribution)*processScale;
+    for idx = 1:domain.numVertices
+        weights = domain.metricCoordinates(:,idx);
+        P = weights(1)*variables.P{1} + weights(2)*variables.P{2} + weights(3)*variables.P{3};
+        rho = domain.rho(:, idx);
+        Y = lateralObserverSupport.evaluateLateralGainBasis(variables.basis, rho);
+        R = X*domain.vertexA(:, :, idx) - Y*model.C;
+        speedColumn = variables.basis.accelerationReciprocal;
+        S = [-sigma(1)*speedColumn, -sigma(2)*Y(:, 2)];
+        % Process disturbance enters only the state dynamics without output feedthrough.
+        inputBlock = [processInjection, S];
         for rateIdx = 1:domain.numRateVertices
-            rate = domain.coordinateRateVertices(:, rateIdx);
+            rate = domain.coordinateRateVertices(:, rateIdx, idx);
             Pdot = rate(1)*variables.P{1} + rate(2)*variables.P{2} + rate(3)*variables.P{3};
             Phi = Pdot + R + R.' + 2*cfg.decayRate*P;
             block = [Phi, P - X + epsilon*R.', inputBlock; ...

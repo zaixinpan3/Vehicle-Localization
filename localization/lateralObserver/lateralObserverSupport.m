@@ -75,21 +75,9 @@ classdef lateralObserverSupport
         end
 
         function polytope = buildSchedulingPolytope(speedRange)
-        % buildSchedulingPolytope: Build the triangle that covers the scheduling
-        % curve rho(Vx) = [Vx; 1/Vx] over Vx in [Vmin, Vmax]. Because 1/Vx is
-        % convex in Vx, the curve lies below its endpoint chord and above both
-        % endpoint tangents. The intersection of those two tangents supplies
-        % the third vertex of the triangle enclosing the whole arc:
-        %
-        %   rho1 = [Vmin; 1/Vmin]
-        %   rho2 = [Vmax; 1/Vmax]
-        %   rho3 = [2 Vmin Vmax/(Vmin+Vmax); 2/(Vmin+Vmax)]
-        %
-        % The third vertex takes the harmonic mean speed with the reciprocal of the
-        % arithmetic mean, which is strictly below the curve because 4 Vmin Vmax
-        % < (Vmin+Vmax)^2. The barycentric coordinates of any rho then follow from
-        % the vertex matrix S, and they are nonnegative exactly because the arc is
-        % inside the triangle.
+        % buildSchedulingPolytope Define the three reference points of the affine metric.
+        % The endpoints and the intersection of their tangents give nonnegative
+        % barycentric coordinates for every physical scheduling point.
         %
         % Input:
         %   speedRange: [1 x 2] positive longitudinal speed bounds [Vmin, Vmax]
@@ -127,29 +115,28 @@ classdef lateralObserverSupport
         end
 
         function domain = buildCertificateDomain(model, polytope, speedRateRange)
-        % buildCertificateDomain Position triangle and a four-corner rate hull.
-        % The rate hull encloses all a*[1; -1/Vx^2; 0] after applying S^-1.
-        % It deliberately permits independent position and rate vertices.
+        % Four cubic control points couple speed to its two acceleration endpoints.
             speedRateRange = double(speedRateRange(:).');
             assert(numel(speedRateRange) == 2 && all(isfinite(speedRateRange)) && ...
                 speedRateRange(1) <= 0 && speedRateRange(2) >= 0 && ...
                 speedRateRange(1) < speedRateRange(2), ...
                 "speedRateRange must be finite [amin,amax] with amin <= 0 <= amax and amin < amax.");
-            domain = struct('numVertices', 3, 'vertexA', zeros(2, 2, 3), ...
-                'speedRateRange', speedRateRange, 'coordinateRateVertices', zeros(3, 4));
-            for idx = 1:3
-                domain.vertexA(:, :, idx) = ...
-                    lateralObserverSupport.evaluateLateralModel(model, polytope.vertices(:, idx));
+            a = polytope.speedRange(1);
+            b = polytope.speedRange(2);
+            % Columns are triangle coordinates of the four joint speed controls.
+            alpha = [1, b/(a+2*b), 0, 0; ...
+                     0, 0, a/(2*a+b), 1; ...
+                     0, (a+b)/(a+2*b), (a+b)/(2*a+b), 0];
+            d = [a^2, a*(a+2*b)/3, b*(2*a+b)/3, b^2];
+            rho = polytope.vertices*alpha;
+            domain = struct('numVertices',4,'numRateVertices',2,'numLmis',8, ...
+                'speedRateRange',speedRateRange,'metricCoordinates',alpha,'rho',rho, ...
+                'vertexA',zeros(2,2,4),'coordinateRateVertices',zeros(3,2,4));
+            for k = 1:4
+                domain.vertexA(:,:,k) = lateralObserverSupport.evaluateLateralModel(model,rho(:,k));
+                domain.coordinateRateVertices(:,:,k) = polytope.S\ ...
+                    [speedRateRange; -speedRateRange/d(k); zeros(1,2)];
             end
-            for rateIdx = 1:2
-                for speedIdx = 1:2
-                    idx = 2*(rateIdx - 1) + speedIdx;
-                    domain.coordinateRateVertices(:, idx) = lateralObserverSupport.schedulingCoordinateRates( ...
-                        polytope, polytope.speedRange(speedIdx), speedRateRange(rateIdx));
-                end
-            end
-            domain.numRateVertices = 4;
-            domain.numLmis = domain.numVertices*domain.numRateVertices;
         end
 
         function Y = evaluateLateralGainBasis(basis, rho)

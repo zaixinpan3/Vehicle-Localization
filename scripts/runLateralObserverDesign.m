@@ -1,5 +1,5 @@
 % runLateralObserverDesign Synthesize and report the lateral LPV gains.
-% Solves twelve expanded scheduled-metric ISS LMIs for the outputs [Vx*ay; r].
+% Solves eight coupled scheduled-metric ISS LMIs for the outputs [Vx*ay; r].
 % Verifies numerical LMI negativity; no automatic simulation is performed.
 % Requires YALMIP and an SDP solver on the MATLAB path.
 % Optional input: lateralObserverOverrideCfg. Output: design.

@@ -1,8 +1,8 @@
 function cfg = lateralObserverConfig()
 % lateralObserverConfig: Parameters of the LPV lateral-velocity observer.
 % Two-state nominal bicycle dynamics with outputs y = [Vx*ay; r].
-% P uses three speed vertices; Y=X*L uses a common recovery matrix X.
-% Twelve expanded LMIs include Pdot and exact column-wise noise extensions.
+% P uses three metric vertices; Y=X*L uses a common recovery matrix X.
+% Eight coupled LMIs include Pdot and exact column-wise noise extensions.
 % Sideslip angle and rate remain algebraic outputs of the two-state observer.
 %
 % Default vehicle parameters come from config/mncavVehicleParameters.json.
