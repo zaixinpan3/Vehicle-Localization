@@ -15,9 +15,6 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             pose=truth(:)+[.15;-.1;.025];cfg=overlapGradientConfig();
             calc=@(z) pairScore(map.components,scan.components,z,1/(pi*cfg.localMapRadius^2));
             m=localizationSupport.evaluateOverlapGradient(map,scan,pose,cfg);
-            legacy=localizationSupport.evaluateOverlapGradient(map,scan,pose,rmfield(cfg,'score'));
-            testCase.verifyEqual(legacy.score,m.score);
-            testCase.verifyEqual(legacy.gradient,m.gradient);
             [score,precision,support]=pairScore(map.components,scan.components,pose,1/(pi*cfg.localMapRadius^2));
             testCase.verifyEqual(m.score,score,AbsTol=1e-12);
             testCase.verifyEqual(m.gram,precision,AbsTol=1e-10);
@@ -36,25 +33,6 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             background=1/(pi*cfg.localMapRadius^2);
             precision=(overlap/(overlap+background))*(covariance\eye(2));
             testCase.verifyEqual(packet.gram,blkdiag(precision,0),AbsTol=1e-12);
-        end
-        function fieldCorrelationMatchesFrozenPairSumAndCenterPrecision(testCase)
-            [map,scan,truth]=scene();
-            map.components=selectComponents(map.components,1:3);
-            scan.components=selectComponents(scan.components,[1,3]);
-            map.components.mixtureWeight=[.2;.3;.5];scan.components.mixtureWeight=[.85;.15];
-            cfg=overlapGradientConfig("fieldCorrelation");rho=1/(pi*cfg.localMapRadius^2);
-            [~,frozen]=localizationSupport.evaluateOverlapGradient(map,scan,truth(:),cfg);
-            pose=truth(:)+[.18;-.23;.032];
-            packet=frozen(pose);
-            expected=@(p) pairScore(map.components,scan.components,p,rho,"fieldCorrelation");
-            [score,precision,support]=expected(pose);
-            testCase.verifyEqual(packet.score,score,AbsTol=1e-12);
-            testCase.verifyEqual(packet.gram,precision,AbsTol=1e-10);
-            testCase.verifyEqual(packet.similarity,support,AbsTol=1e-12);
-            for k=1:3
-                step=zeros(3,1);step(k)=3e-6;
-                testCase.verifyEqual(packet.gradient(k),-(expected(pose+step)-expected(pose-step))/(2*step(k)),AbsTol=1e-7);
-            end
         end
         function featureChannelsMatchIndependentClassEvaluations(testCase)
             [map,source,truth]=scene();pose=truth(:)+[0.35;-0.2;0.04];
@@ -117,11 +95,6 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             t=(1+support)./(1+self);
             fieldGap=w.'*(self-support)/Z;
             divergence=alpha.'*(t-1-log(t));
-            cfgCorr=overlapGradientConfig("fieldCorrelation");
-            [corrAtTruth,corrAt]=localizationSupport.evaluateOverlapGradient(map,scan,truth(:),cfgCorr);
-            testCase.verifyEqual(corrAtTruth.gradient,zeros(3,1),AbsTol=2e-13);
-            testCase.verifyEqual(corrAtTruth.gram,aligned.gram,AbsTol=2e-13);
-            testCase.verifyEqual(corrAtTruth.score-corrAt(pose).score,fieldGap,AbsTol=2e-13);
             testCase.verifyGreaterThan(fieldGap,0);
             testCase.verifyGreaterThan(divergence,0);
             testCase.verifyEqual(aligned.score-shifted.score,fieldGap+divergence,AbsTol=2e-13);
@@ -137,17 +110,15 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             map.components.mixtureWeight=w;
             % The extra directional curvature is the weighted support-gradient square.
             step=1e-3;
-            term=zeros(2,2);values=zeros(1,2);corrValues=zeros(1,2);
+            term=zeros(2,2);values=zeros(1,2);
             for side=1:2
                 z=truth(:)+(2*side-3)*step*q;
                 rot=[cos(z(3)),-sin(z(3));sin(z(3)),cos(z(3))];
                 term(:,side)=pairOverlaps(map.components,c,rot,z(1:2)).'*w/rho;
                 values(side)=frozen(z).score;
-                corrValues(side)=corrAt(z).score;
             end
             slope=diff(term,1,2)/(2*step);
             corrCurvature=w.'*(2*self-sum(term,2))/(Z*step^2);
-            testCase.verifyEqual((2*corrAtTruth.score-sum(corrValues))/step^2,corrCurvature,AbsTol=3e-8);
             extra=sum(w.*slope.^2./(1+self))/Z;
             testCase.verifyGreaterThan(extra,0);
             testCase.verifyLessThanOrEqual(extra,max(self./(1+self))*corrCurvature+3e-8);
@@ -310,23 +281,16 @@ function [map,scan]=centeredEllipse()
     c.mean=[0,0];c.mixtureWeight=1;c.covariance=diag([4,1]);scan.components=c;map=scan;
 end
 
-function [score,precision,support]=pairScore(map,scan,pose,rho,scoreType)
-    if nargin<5,scoreType="calibratedLog";end
+function [score,precision,support]=pairScore(map,scan,pose,rho)
     rotation=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
     pairs=pairOverlaps(map,scan,rotation,pose(1:2));
     a=map.mixtureWeight/sum(map.mixtureWeight);
     beta=scan.mixtureWeight/sum(scan.mixtureWeight);
     self=pairOverlaps(scan,scan,eye(2),[0;0])*beta;
+    beta=beta.*(rho+self);beta=beta/sum(beta);
     density=a.'*pairs;
-    if scoreType=="fieldCorrelation"
-        scale=rho+beta.'*self;
-        mass=(a.*pairs).*(beta.'/scale);
-        score=sum(mass,'all');
-    else
-        beta=beta.*(rho+self);beta=beta/sum(beta);
-        mass=(a.*pairs).*(beta.'./(rho+density));
-        score=log1p(density/rho)*beta;
-    end
+    mass=(a.*pairs).*(beta.'./(rho+density));
+    score=log1p(density/rho)*beta;
     if nargout<2,return;end
     precision=zeros(3);
     support=(density./(rho+density))*beta;

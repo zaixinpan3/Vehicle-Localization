@@ -7,11 +7,9 @@ function report=runDowntownReferenceExperiment(datasetRoot,outputRoot,options)
         outputRoot (1,1) string=""
         options.Only (1,1) string=""
         options.MapRoot (1,1) string=""
-        options.LidarScore (1,1) string="calibratedLog"
     end
     setupVehicleLocalization();maxNumCompThreads(2);
     protocol=downtownReferenceReplayConfig();
-    overlap=overlapGradientConfig(options.LidarScore);
     if outputRoot=="",outputRoot=fullfile('output',protocol.mapPerceptionVersion);end
     if ~isfolder(outputRoot),mkdir(outputRoot);end
     cfg=lateralObserverConfig();timer=tic;lateralDesign=designLateralObserverGains(cfg);synthesisSeconds=toc(timer);
@@ -39,10 +37,8 @@ function report=runDowntownReferenceExperiment(datasetRoot,outputRoot,options)
             if isfile(fullfile(localFolder,'summary.json'))
                 summaryFile=fullfile(localFolder,'summary.json');
                 existing=jsondecode(fileread(summaryFile));
-                savedScore="calibratedLog";
-                if isfield(existing,'lidarScore'),savedScore=string(existing.lidarScore);end
-                assert(savedScore==overlap.score,'VehicleLocalization:StaleLidarScore', ...
-                    'The saved replay uses a different LiDAR score. Choose a fresh output root.');
+                assert(~isfield(existing,'lidarScore') || string(existing.lidarScore)=="calibratedLog", ...
+                    'VehicleLocalization:StaleLidarScore','The saved replay uses a retired LiDAR score. Choose a fresh output root.');
                 mapFile=fullfile(mapFolder,'probability_cloud.mat');
                 mapInfo=dir(mapFile); resultInfo=dir(summaryFile);
                 assert(isfield(existing,'mapFile') && isscalar(mapInfo) && ...
@@ -64,8 +60,7 @@ function report=runDowntownReferenceExperiment(datasetRoot,outputRoot,options)
                     'VehicleLocalization:StaleInitialization','Existing output uses a different initialization; choose a new output root.');
                 validateDowntownInitialPose(existing.initialPosePacket,ids(1),native(1));
             else
-                replayDowntownGnssFreeLocalization(dataset,fullfile(mapFolder,'probability_cloud.mat'),localFolder,lateralDesign, ...
-                    InitialPosePacket=packet,LidarScore=overlap.score);
+                replayDowntownGnssFreeLocalization(dataset,fullfile(mapFolder,'probability_cloud.mat'),localFolder,lateralDesign,InitialPosePacket=packet);
             end
             record.metrics=scoreDowntownReferenceLocalization(dataset,localFolder);record.status="completed";
         catch exception

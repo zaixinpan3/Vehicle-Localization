@@ -643,10 +643,11 @@ classdef localizationSupport
                 pose (3,1) double {mustBeReal,mustBeFinite}
                 cfg (1,1) struct=overlapGradientConfig()
             end
+            assert(~isfield(cfg,'score') || string(cfg.score)=="calibratedLog", ...
+                'VehicleLocalization:StaleLidarScore','Regenerate the LiDAR settings with overlapGradientConfig().');
             timer=tic;
             [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg);
-            if ~isfield(cfg,'score'),cfg.score="calibratedLog";end
-            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius,cfg.score);
+            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius);
             packet.seconds=toc(timer);
         end
 

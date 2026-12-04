@@ -1,8 +1,5 @@
-function cfg=overlapGradientConfig(score)
+function cfg=overlapGradientConfig()
 % Planar feature preparation for the scan-to-map LiDAR feedback.
-    arguments
-        score (1,1) string {mustBeMember(score,["calibratedLog","fieldCorrelation"])}="calibratedLog"
-    end
     geometry=semanticGeometryConfig();
-    cfg=struct('localMapRadius',geometry.localMapRadius,'geometry',geometry,'score',score);
+    cfg=struct('localMapRadius',geometry.localMapRadius,'geometry',geometry);
 end
