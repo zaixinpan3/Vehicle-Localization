@@ -15,10 +15,12 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
         lateralDesign
         options.InitialPosePacket (1,1) struct=struct()
         options.Theta (1,1) double {mustBeReal,mustBeFinite,mustBePositive}
+        options.LidarScore (1,1) string="calibratedLog"
     end
     setupVehicleLocalization();
     if ~isfolder(outputFolder),mkdir(outputFolder);end
     protocol=downtownReferenceReplayConfig();metadata=jsondecode(fileread(fullfile(datasetFolder,'metadata.json')));
+    protocol.overlap=overlapGradientConfig(options.LidarScore);
     assert(metadata.measurementOnly && ~metadata.gnssExported && ~metadata.clock.referencePoseUsed);
     inputs=prepareDowntownMotionInputs(datasetFolder,lateralDesign);save(fullfile(outputFolder,'motion_inputs.mat'),'inputs','-v7.3');
     source=load(mapFile,'cloud');map=localizationSupport.projectSemanticProbabilityCloud(source.cloud,2);
@@ -75,7 +77,7 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
         'VariableNames',{'frame_index','native_time_sec','elapsed_sec','x_m','y_m','yaw_rad','dead_reckoning_x_m','dead_reckoning_y_m','dead_reckoning_yaw_rad','accepted','perception_ms','overlap_ms','total_ms'});
     writetable(trajectory,fullfile(outputFolder,'trajectory.csv'));
     report=struct('frames',n,'replayVersion',protocol.replayVersion,'observerArchitecture',cfg.kind, ...
-        'gainInputs',cfg.invariantDesign.inputs,'lidarChannel',"overlapGradient",'sourcePreparationSeconds',sourcePreparationSeconds, ...
+        'gainInputs',cfg.invariantDesign.inputs,'lidarChannel',"overlapGradient",'lidarScore',protocol.overlap.score,'sourcePreparationSeconds',sourcePreparationSeconds, ...
         'durationSeconds',t(end)-t(1),'accepted',nnz(accepted), ...
         'gnssValidPackets',estimate.diagnostics.packetCounts.gnssValid,'gnssInitializationUsed',false, ...
         'lowSpeedMeasurementFrames',nnz(lowSpeedContribution & lat.velocityValid), ...

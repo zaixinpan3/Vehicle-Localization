@@ -645,7 +645,8 @@ classdef localizationSupport
             end
             timer=tic;
             [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg);
-            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius);
+            if ~isfield(cfg,'score'),cfg.score="calibratedLog";end
+            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius,cfg.score);
             packet.seconds=toc(timer);
         end
 

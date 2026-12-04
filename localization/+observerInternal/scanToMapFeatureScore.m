@@ -1,6 +1,12 @@
-function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radius)
-% Prepare the scan-calibrated score and evaluate it at the crop origin.
-% The optional evaluator reuses the fixed class support and intrinsic weights.
+function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radius,scoreType)
+% Evaluate a prepared class score and its negative pose gradient.
+    arguments
+        fixed
+        moving
+        origin
+        radius
+        scoreType (1,1) string {mustBeMember(scoreType,["calibratedLog","fieldCorrelation"])}="calibratedLog"
+    end
     base=struct('linearizationPose',origin,'gradient',zeros(3,1),'gram',zeros(3), ...
         'score',0,'similarity',0,'available',false,'minimumGramEigenvalue',NaN, ...
         'mapComponents',0,'sourceComponents',0,'sharedClasses',strings(1,0), ...
@@ -17,7 +23,11 @@ function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radiu
     for classIndex=1:numel(names)
         maps{classIndex}=classComponents(fixed,names(classIndex));
         scan=classComponents(moving,names(classIndex));
-        scan.weight=calibratedWeights(scan,rho);
+        selfDensity=scanSelfDensity(scan);
+        scan.normalizer=rho+scan.weight.'*selfDensity; % Physical density rho times Z_c.
+        if scoreType=="calibratedLog"
+            scan.weight=scan.weight.*(rho+selfDensity)/scan.normalizer;
+        end
         scans{classIndex}=scan;
     end
     evaluateFrozen=@atPose;
@@ -28,7 +38,7 @@ function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radiu
         result=base;result.linearizationPose=pose;
         R=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
         for k=1:numel(names)
-            [score,ascent,precision,support]=directionalEvidence(maps{k},scans{k},R,pose(1:2)-origin(1:2),rho);
+            [score,ascent,precision,support]=directionalEvidence(maps{k},scans{k},R,pose(1:2)-origin(1:2),rho,scoreType);
             channel=struct('name',names(k),'score',score,'supportFraction',support,'gradient',-ascent,'gram',precision);
             result.channels(k)=channel;
             result.gradient=result.gradient+channel.gradient/numel(names);
@@ -48,8 +58,7 @@ function c=classComponents(cloud,name)
     c=struct('mu',cloud.mean(use,:),'cov',cloud.covariance(:,:,use),'weight',w/sum(w));
 end
 
-function alpha=calibratedWeights(scan,rho)
-    % Use physical densities: rho + selfDensity is rho times (1 + S_j).
+function selfDensity=scanSelfDensity(scan)
     count=numel(scan.weight);
     selfDensity=zeros(count,1);
     blockSize=max(1,floor(250000/count));
@@ -58,11 +67,9 @@ function alpha=calibratedWeights(scan,rho)
         density=gaussianPairs(scan,scan.mu(j,:),scan.cov(:,:,j));
         selfDensity(j)=sum(density,1).';
     end
-    alpha=scan.weight.*(rho+selfDensity);
-    alpha=alpha/sum(alpha);
 end
 
-function [score,g,H,mass]=directionalEvidence(reference,query,R,translation,rho)
+function [score,g,H,mass]=directionalEvidence(reference,query,R,translation,rho,scoreType)
     rotatedCenter=query.mu*R.';
     lever=[-rotatedCenter(:,2),rotatedCenter(:,1)];
     center=rotatedCenter+translation.';
@@ -78,11 +85,15 @@ function [score,g,H,mass]=directionalEvidence(reference,query,R,translation,rho)
         j=start:min(start+blockSize-1,size(query.mu,1));
         [pairDensity,qx,qy,a,b,d,detS]=gaussianPairs(reference,center(j,:),rotated(:,:,j));
         mapSupport=sum(pairDensity,1);
-        % The pair coefficients for query j sum to its calibrated mass times
-        % its own support fraction, including when several map features overlap.
-        weight=pairDensity./(rho+mapSupport).*query.weight(j).';
-        score=score+log1p(mapSupport/rho)*query.weight(j);
-        mass=mass+sum(weight,'all');
+        if scoreType=="fieldCorrelation"
+            weight=pairDensity.*(query.weight(j).'/query.normalizer);
+            score=score+(mapSupport/query.normalizer)*query.weight(j);
+        else
+            weight=pairDensity./(rho+mapSupport).*query.weight(j).';
+            score=score+log1p(mapSupport/rho)*query.weight(j);
+        end
+        % Bounded support diagnostic for either score, independent of its scale.
+        mass=mass+(mapSupport./(rho+mapSupport))*query.weight(j);
         lx=lever(j,1).';ly=lever(j,2).';
         da=-2*xy(j);db=xx(j)-yy(j);dd=2*xy(j);
         % Differentiate both the rotated center and its scatter matrix.

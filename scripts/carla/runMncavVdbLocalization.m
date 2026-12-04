@@ -15,8 +15,10 @@ function report=runMncavVdbLocalization(datasetFolder,mapFile,interfaceFile,outp
             ["fused","gnss_outage","gnss_only","lidar_only","dead_reckoning"])}="fused"
         options.MaximumFrames (1,1) double=Inf
         options.StartTime (1,1) double=8
+        options.LidarScore (1,1) string="calibratedLog"
     end
     setupVehicleLocalization();maxNumCompThreads(2);
+    overlap=overlapGradientConfig(options.LidarScore);
     metadata=jsondecode(fileread(fullfile(datasetFolder,'metadata.json')));
     assert(isfield(metadata,'schemaVersion') && metadata.schemaVersion==2 && metadata.sensorOnly, ...
         'VehicleLocalization:MeasurementOnlyRequired','Prepare a measurement-only dataset before localization.');
@@ -83,7 +85,7 @@ function report=runMncavVdbLocalization(datasetFolder,mapFile,interfaceFile,outp
             end
         end
         if useLidar(j)
-            data.lidarOverlap=struct('map',map,'sources',{sources},'valid',true(n,1),'config',overlapGradientConfig());
+            data.lidarOverlap=struct('map',map,'sources',{sources},'valid',true(n,1),'config',overlap);
         end
         runTimer=tic;estimate=runFullLocalizationObserver(data,base,LateralInputs=lateral);runtime=toc(runTimer);
         accepted=false(n,1);timings=zeros(n,3);lidarChannel="none";
@@ -108,7 +110,7 @@ function report=runMncavVdbLocalization(datasetFolder,mapFile,interfaceFile,outp
         save(fullfile(outputFolder,scenario+"_estimate.mat"),'estimate','row','base','-v7.3');
         f=fopen(fullfile(outputFolder,scenario+"_summary.json"),'w');fprintf(f,'%s\n',jsonencode(row,PrettyPrint=true));fclose(f);
     end
-    report=struct('scenarios',vertcat(summaries{:}),'lidarChannel',"overlapGradient",'envelope',envelope,'mapFile',mapFile,'datasetFolder',datasetFolder, ...
+    report=struct('scenarios',vertcat(summaries{:}),'lidarChannel',"overlapGradient",'lidarScore',overlap.score,'envelope',envelope,'mapFile',mapFile,'datasetFolder',datasetFolder, ...
         'initialization',initial,'truthUsage',"None: scoring is a separate process", ...
         'timing',"Zero-delay synchronous acquisition-time replay; measured processing time is reported separately", ...
         'currentScanOnlyFrames',nnz(motionSegment==0), ...
