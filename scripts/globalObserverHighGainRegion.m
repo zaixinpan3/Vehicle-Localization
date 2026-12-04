@@ -1,5 +1,6 @@
 function region=globalObserverHighGainRegion(cfg)
-% Open base-gain boundary for the joint heading, velocity and acceleration budgets.
+% Uniform base-gain boundary with motion remainder budgets.
+% Fixed-gain dissipation margins are evaluated by synthesizeMncavInvariantDesign.
     arguments
         cfg (1,1) struct=mncavFullObserverConfig()
     end

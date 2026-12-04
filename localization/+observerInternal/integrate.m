@@ -240,6 +240,11 @@ function estimate=integrate(data,cfg,lateral,L)
     singleComponent=xor(velocityRows(:,1),velocityRows(:,2)) | xor(accelerationRows(:,1),accelerationRows(:,2));
     estimate.diagnostics.motionModesCovered=continuous.continuousCertificate.design.inputs.allowPartialPlanarBlocks || ~any(singleComponent);
     estimate.diagnostics.directionalLossLmiVerified=certificate.directionalLoss.lmiVerified && estimate.diagnostics.motionModesCovered;
+    motion=certificate.motionDissipation;
+    [covered,index]=ismember([velocityRows,accelerationRows,rateValid],motion.masks,'rows');
+    margins=nan(n,1);
+    margins(covered)=motion.margin(index(covered));
+    estimate.diagnostics.fixedGainMotionDecayMargin=margins;
     estimate.diagnostics.allAuxiliaryOutputsAvailable=velocityValid & accelerationValid;
     estimate.diagnostics.auxiliaryAvailabilityContractSatisfied= ...
         ~certificate.allAuxiliaryOutputsRequired || all(estimate.diagnostics.allAuxiliaryOutputsAvailable);

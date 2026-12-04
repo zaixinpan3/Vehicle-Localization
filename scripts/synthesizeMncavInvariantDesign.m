@@ -11,4 +11,7 @@ function [design,cfg]=synthesizeMncavInvariantDesign(cfg)
     v=design.verification;s=v.directionalLoss.worstEigenvalue;
     fprintf('Common metric, %d scaled-rate endpoints, %d translation LMIs. Loss-adjusted eigenvalue upper bounds: GNSS %.9g, LiDAR %.9g, both %.9g.\n', ...
         v.vertices,v.matrixInequalities,s.gnssOnly,s.lidarOnly,s.both);
+    motion=v.motionDissipation;
+    fprintf('Fixed-gain motion margin across %d masks: %.9g (all five rows: %.9g).\n', ...
+        size(motion.masks,1),motion.commonMargin,motion.margin(all(motion.masks,2)));
 end

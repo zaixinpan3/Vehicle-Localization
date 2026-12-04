@@ -68,6 +68,8 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverMotionAvai
             d.highRate.bodyAccelerationValid(3,2)=false;
             second=execute(d,l,c);
             testCase.verifyFalse(second.diagnostics.motionModesCovered);
+            testCase.verifyTrue(isnan(second.diagnostics.fixedGainMotionDecayMargin(3)));
+            testCase.verifyGreaterThan(first.diagnostics.fixedGainMotionDecayMargin,zeros(numel(l.time),1));
             testCase.verifyFalse(second.diagnostics.directionalLossLmiVerified);
             testCase.verifyEqual(second.diagnostics.allAuxiliaryOutputsAvailable(3),false);
         end
