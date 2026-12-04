@@ -10,6 +10,19 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) nominalFusionDesignTes
         end
     end
     methods (Test)
+        function scaleDependsOnTheConfiguredDomain(testCase)
+            cfg=mncavFullObserverConfig();
+            testCase.verifyEmpty(cfg.invariantObserver.theta);
+            ready=freshObserverTestConfig(cfg);
+            region=globalObserverHighGainRegion(cfg);
+            testCase.verifyGreaterThan(ready.invariantObserver.theta,region.thetaInfimum);
+            testCase.verifyEqual(ready.invariantDesign.scaleSelection,"sdp");
+            ready.maximumBodyYawRate=2*cfg.maximumBodyYawRate;
+            [changed,resolved]=synthesizeMncavInvariantDesign(ready);
+            testCase.verifyNotEqual(changed.inputs.theta,ready.invariantObserver.theta);
+            testCase.verifyEqual(resolved.invariantObserver.theta,changed.inputs.theta);
+            testCase.verifyTrue(changed.verification.certified);
+        end
         function metricDeterminesEveryLinearColumn(testCase)
             c=freshObserverTestConfig();d=c.invariantDesign;r=localizationSupport.runtime(c);
             E=eye(8);theta=r.theta;

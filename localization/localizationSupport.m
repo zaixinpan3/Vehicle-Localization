@@ -221,11 +221,14 @@ classdef localizationSupport
         function inputs=invariantInputs(cfg)
         % Capture the mathematical inputs used to synthesize and verify the gains.
             z=cfg.invariantObserver;
-            validateattributes([z.theta,z.lambda,z.margin,cfg.iss.maximumSpeed, ...
+            if ~isempty(z.theta)
+                validateattributes(z.theta,{'double'},{'scalar','real','finite','positive'});
+            end
+            validateattributes([z.lambda,z.margin,cfg.iss.maximumSpeed, ...
                 cfg.iss.minimumPositionStrength,cfg.iss.minimumHeadingStrength], ...
                 {'double'},{'real','finite','positive'});
             validateattributes([cfg.iss.maximumAcceleration,cfg.maximumBodyYawRate],{'double'},{'real','finite','nonnegative'});
-            inputs=struct('architecture',"real-endpoints-motion-dissipation-v5",'theta',z.theta, ...
+            inputs=struct('architecture',"real-endpoints-solved-scale-v6",'theta',z.theta, ...
                 'lambda',z.lambda,'margin',z.margin,'solver',z.solver, ...
                 'iss',cfg.iss,'bodyYawRateBound',cfg.maximumBodyYawRate);
             % Stored parameter-only configurations predate regional synthesis.
@@ -240,8 +243,22 @@ classdef localizationSupport
             inputs.allowPartialPlanarBlocks=z.allowPartialPlanarBlocks;
         end
 
-        function design=synthesize(cfg)
-        % Solve the two translation endpoint LMIs, then complete the yaw metric.
+        function [design,cfg]=synthesize(cfg)
+        % Select the gain scale before recovering the metric at that scale.
+            automatic=isempty(cfg.invariantObserver.theta);
+            if isfield(cfg,'invariantDesign') && isfield(cfg.invariantDesign,'inputs') && ...
+                    isfield(cfg.invariantDesign.inputs,'theta')
+                saved=cfg.invariantDesign;
+                inheritedScale=~isfield(saved,'scaleSelection') || saved.scaleSelection~="specified";
+                automatic=automatic || (inheritedScale && isequal(cfg.invariantObserver.theta,saved.inputs.theta));
+            end
+            selection="specified";
+            if automatic
+                cfg.invariantObserver.theta=[];
+                [~,cfg.invariantObserver.theta]=globalObserverHighGainRegion(cfg);
+                selection="sdp";
+                if cfg.maximumBodyYawRate==0,selection="zero-rate";end
+            end
             inputs=localizationSupport.invariantInputs(cfg);
             z=cfg.invariantObserver;
             floors=min(localizationSupport.poseSourceBounds(cfg),[],2);
@@ -308,7 +325,7 @@ classdef localizationSupport
             b=-(shift+a^2/headingSlack+coupling^2*compliance)/2;
             Ppsi=[a,b;b,a+2*b^2/a];
             design=struct('P',blkdiag(Pp,Pp,Ppsi),'lambda',z.lambda, ...
-                'inputs',inputs,'motionBudget',budget,'solverStatus',result.problem,'solverInfo',string(result.info));
+                'inputs',inputs,'scaleSelection',selection,'motionBudget',budget,'solverStatus',result.problem,'solverInfo',string(result.info));
             allocation=observerInternal.motionDissipation(design,cfg,options);
             design.motionRetention=allocation.retention;
             design.verification=localizationSupport.verifyInvariantDesign(design,cfg);

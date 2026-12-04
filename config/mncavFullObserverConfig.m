@@ -5,7 +5,7 @@ function cfg=mncavFullObserverConfig(options)
 % with [design,cfg]=synthesizeMncavInvariantDesign(cfg).
     arguments
         options.DesignOverride (1,1) struct=struct()
-        options.Theta (1,1) double {mustBeReal,mustBeFinite,mustBePositive}=4
+        options.Theta (1,1) double {mustBeReal,mustBeFinite,mustBePositive}
     end
     here=fileparts(mfilename('fullpath'));
     cfg=struct('kind',"mncav-calibrated-log-joint-implicit-v17",'maximumBodyYawRate',.4,'initialState',[]);
@@ -18,7 +18,9 @@ function cfg=mncavFullObserverConfig(options)
     % Regional design assumptions. The map loss must be supported by the scan
     % geometry for a local ISS claim. Set both losses' inputs to zero to
     % reproduce the nominal synthesis used for the original replay results.
-    z=struct('theta',options.Theta,'lambda',.05,'margin',1e-7,'solver',"sedumi", ...
+    theta=[];
+    if isfield(options,'Theta'),theta=options.Theta;end
+    z=struct('theta',theta,'lambda',.05,'margin',1e-7,'solver',"sedumi", ...
         'mapCurvatureLoss',.03,'headingRadiusRad',.10,'allowPartialPlanarBlocks',true);
     assert(all(ismember(fieldnames(options.DesignOverride),fieldnames(z))), ...
         'VehicleLocalization:UnknownDesignOption','Unknown global observer design option.');

@@ -26,7 +26,7 @@ classdef autonomousPredictionTest < matlab.unittest.TestCase
             testCase.verifyGreaterThan(norm(residual),.1);
         end
         function zeroSpeedAndArbitrarySideslipJacobiansMatchFiniteDifferences(testCase)
-            c=mncavFullObserverConfig();t=c.invariantObserver.theta;
+            c=mncavFullObserverConfig(Theta=2);t=c.invariantObserver.theta;
             T=diag([t,t^2,t^3,t,t^2,t^3,t,t^2]);
             for speed=[0,.2,2,12]
                 for r=[-.31,0,.23]

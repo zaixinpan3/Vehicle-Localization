@@ -1,5 +1,5 @@
-function region=globalObserverHighGainRegion(cfg)
-% Uniform base-gain boundary with motion remainder budgets.
+function [region,theta]=globalObserverHighGainRegion(cfg)
+% Uniform base-gain boundary and optional strictly feasible operating scale.
 % Fixed-gain dissipation margins are evaluated by synthesizeMncavInvariantDesign.
     arguments
         cfg (1,1) struct=mncavFullObserverConfig()
@@ -11,7 +11,10 @@ function region=globalObserverHighGainRegion(cfg)
     heading=2*floors(3)-inputs.lambda-inputs.mapCurvatureLoss;
     rate=inputs.bodyYawRateBound;
     region=struct('thetaInfimum',Inf,'maxScaledYawRate',0);
-    if position<=0 || heading<=0,return;end
+    if position<=0 || heading<=0
+        assert(nargout<2,'VehicleLocalization:InfeasibleInvariantDesign','No positive pose reserve.');
+        return
+    end
     radius=inputs.headingRadiusRad;
     speed=inputs.iss.maximumSpeed/2;
     acceleration=inputs.iss.maximumAcceleration/2;
@@ -22,10 +25,16 @@ function region=globalObserverHighGainRegion(cfg)
         % Only the infimum heading loss can constrain the boundary.
         if radius==0
             region.thetaInfimum=0;
+            theta=inputs.lambda; % No rate or curvature scale remains in this case.
         else
             cost=@(x)radius^2/2*(speed^2*x.^3+acceleration^2*x.^5);
             hi=1/max(speedScale,accelScale);
             region.thetaInfimum=1/fzero(@(x)cost(x)-heading,[0,2*hi]);
+            if nargout>1
+                % Stationary point of x*(heading-cost(x)), where x=1/theta.
+                slope=@(x)heading-radius^2/2*(4*speed^2*x.^3+6*acceleration^2*x.^5);
+                theta=1/fzero(slope,[0,2*hi]);
+            end
         end
         return
     end
@@ -53,4 +62,16 @@ function region=globalObserverHighGainRegion(cfg)
         'VehicleLocalization:HighGainRegionSolve','Cannot resolve the normalized boundary: %s.',result.info);
     region.thetaInfimum=scale/optimum;
     region.maxScaledYawRate=rate/region.thetaInfimum;
+    if nargout<2,return;end
+    slack=sdpvar(1);quality=sdpvar(1);
+    % Balance inverse gain and strict endpoint reserve in the normalized SDP.
+    interior=[constraints,[t,quality;quality,slack]>=0, ...
+        P>=slack*eye(3),heading-ell(1)>=slack, ...
+        target-observerInternal.translationDriftForm(P,0)>=slack*eye(6), ...
+        target-observerInternal.translationDriftForm(P,1)>=slack*eye(6)];
+    result=optimize(interior,-quality,options);
+    theta=scale/value(t);
+    assert(ismember(result.problem,[0,4]) && value(slack)>0 && ...
+        isfinite(theta) && theta>region.thetaInfimum, ...
+        'VehicleLocalization:InfeasibleInvariantDesign','No strict operating gain recovered: %s.',result.info);
 end

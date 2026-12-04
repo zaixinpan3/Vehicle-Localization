@@ -31,7 +31,7 @@ end
 function [errors,minimum]=jacobianErrors()
     stream=RandStream('mt19937ar','Seed',20261031);errors=zeros(1,2);minimum=Inf;
     for cfg={mncavFullObserverConfig(),mncavSmallOffsetObserverConfig()}
-        c=cfg{1};t=c.invariantObserver.theta;s0=0;
+        c=cfg{1};c.invariantObserver.theta=2;t=c.invariantObserver.theta;s0=0;
         B=diag(t.^[1,2,3,1,2,3,1,2]);
         for j=1:200
             [v,a,r]=sampleMotion(c,s0,stream);
@@ -48,7 +48,7 @@ end
 function [error,minimumWeight]=containmentErrors()
     stream=RandStream('mt19937ar','Seed',3110);error=0;minimumWeight=1;
     for cfg={mncavFullObserverConfig(),mncavSmallOffsetObserverConfig()}
-        c=cfg{1};vertices=localizationSupport.fusionVertices(c);s0=0;
+        c=cfg{1};c.invariantObserver.theta=2;vertices=localizationSupport.fusionVertices(c);s0=0;
         for j=1:500
             [v,a,r]=sampleMotion(c,s0,stream);f=localizationSupport.fusionFeatures(v,a,r);
             u=abs(r);B=2*(u*c.iss.maximumSpeed+c.iss.maximumAcceleration);
@@ -71,7 +71,7 @@ function [error,minimumWeight]=containmentErrors()
 end
 
 function error=affineError()
-    c=mncavFullObserverConfig();vertices=localizationSupport.fusionVertices(c);
+    c=mncavFullObserverConfig(Theta=2);vertices=localizationSupport.fusionVertices(c);
     w=[.11;.23;.29;.37];P=diag([1:3,1:3,7,8]);combined=zeros(8);
     for j=1:numel(w)
         A=localizationSupport.fusionMatrices(c,vertices(j,:));M=P*A;

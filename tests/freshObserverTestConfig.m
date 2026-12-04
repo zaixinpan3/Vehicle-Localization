@@ -13,5 +13,5 @@ function cfg=freshObserverTestConfig(cfg)
     if ~isKey(designs,key)
         [design,~]=synthesizeMncavInvariantDesign(cfg);designs(key)=design;
     end
-    cfg.invariantDesign=designs(key);cfg.gainSource="fresh-lmi";
+    cfg.invariantDesign=designs(key);cfg.invariantObserver.theta=cfg.invariantDesign.inputs.theta;cfg.gainSource="fresh-lmi";
 end

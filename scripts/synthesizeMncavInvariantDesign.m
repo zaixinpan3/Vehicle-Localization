@@ -6,8 +6,9 @@ function [design,cfg]=synthesizeMncavInvariantDesign(cfg)
         cfg (1,1) struct=mncavFullObserverConfig()
     end
     setupVehicleLocalization();
-    design=localizationSupport.synthesize(cfg);
+    [design,cfg]=localizationSupport.synthesize(cfg);
     cfg.invariantDesign=design;cfg.gainSource="fresh-lmi";
+    fprintf('High-gain scale (%s): %.9g.\n',design.scaleSelection,design.inputs.theta);
     v=design.verification;s=v.directionalLoss.worstEigenvalue;
     fprintf('Common metric, %d scaled-rate endpoints, %d translation LMIs. Loss-adjusted eigenvalue upper bounds: GNSS %.9g, LiDAR %.9g, both %.9g.\n', ...
         v.vertices,v.matrixInequalities,s.gnssOnly,s.lidarOnly,s.both);

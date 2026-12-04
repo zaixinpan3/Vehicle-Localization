@@ -10,6 +10,7 @@ function report=runDowntownReferenceExperiment(datasetRoot,outputRoot,options)
     end
     setupVehicleLocalization();maxNumCompThreads(2);
     protocol=downtownReferenceReplayConfig();
+    expectedTheta=[];
     if outputRoot=="",outputRoot=fullfile('output',protocol.mapPerceptionVersion);end
     if ~isfolder(outputRoot),mkdir(outputRoot);end
     cfg=lateralObserverConfig();timer=tic;lateralDesign=designLateralObserverGains(cfg);synthesisSeconds=toc(timer);
@@ -47,7 +48,19 @@ function report=runDowntownReferenceExperiment(datasetRoot,outputRoot,options)
                     mapInfo.datenum<=resultInfo.datenum, ...
                     'VehicleLocalization:StaleReplayMap', ...
                     'The saved trajectory predates or uses a different map. Choose a fresh output folder.');
-                expectedInputs=jsondecode(jsonencode(localizationSupport.invariantInputs(protocol.observer)));
+                expectedInputs=localizationSupport.invariantInputs(protocol.observer);
+                assert(isfield(existing,'scaleSelection') && string(existing.scaleSelection)=="sdp" && ...
+                    isfield(existing,'gainInputs') && isfield(existing.gainInputs,'theta') && ...
+                    isscalar(existing.gainInputs.theta) && isfinite(existing.gainInputs.theta) && existing.gainInputs.theta>0, ...
+                    'VehicleLocalization:StaleReplayConfiguration','Replay requires an automatically synthesized gain.');
+                if isempty(expectedTheta)
+                    [~,expectedTheta]=globalObserverHighGainRegion(protocol.observer);
+                end
+                assert(abs(existing.gainInputs.theta-expectedTheta)<=1e-6*expectedTheta, ...
+                    'VehicleLocalization:StaleReplayConfiguration','Saved scale differs from the current gain solve.');
+                % Compare the solved scale above with tolerance, and every other input exactly.
+                expectedInputs.theta=existing.gainInputs.theta;
+                expectedInputs=jsondecode(jsonencode(expectedInputs));
                 assert(isfield(existing,'gainInputs') && isequaln(existing.gainInputs,expectedInputs), ...
                     'VehicleLocalization:StaleReplayConfiguration','The saved trajectory uses different global gain inputs. Choose a fresh output folder.');
                 assert(isfield(existing,'observerArchitecture') && string(existing.observerArchitecture)==protocol.observer.kind && ...
