@@ -63,6 +63,42 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverContinuous
             end
             testCase.verifyLessThan(worst,0);
         end
+        function directionalMarginFindsInteriorRate(testCase)
+            % Synthetic lifted LMI using the actual drift and nonzero coupling.
+            % Its endpoint eigenvalues both exceed the trial margin 0.74.
+            [base,linear,quadratic,p3]=directionalFixture();
+            eigenvalue=@(x) min(eig(base+x*linear+x^2*quadratic));
+            [xRef,minimum]=fminbnd(eigenvalue,0,1,optimset('TolX',1e-12));
+            [bound,x]=observerInternal.motionRateMargin(base,linear,quadratic,p3,2);
+            testCase.verifyGreaterThan(min(eigenvalue(0),eigenvalue(1)),.74);
+            testCase.verifyLessThan(minimum,.74);
+            testCase.verifyEqual(bound,minimum,AbsTol=3e-9);
+            testCase.verifyEqual(x,xRef,AbsTol=2e-5);
+            testCase.verifyEqual(eigenvalue(-x),minimum,AbsTol=3e-9);
+            % Shifting away the trial margin makes the interior LMI indefinite.
+            shifted=observerInternal.motionRateMargin(base-.74*eye(10),linear,quadratic,p3,2);
+            testCase.verifyLessThan(shifted,0);
+        end
+
+        function aSingleCreditPreservesTheIsotropicMinimum(testCase)
+            [base,linear,quadratic,p3]=directionalFixture();
+            base(4:6,4:6)=base(1:3,1:3);
+            full=observerInternal.motionRateMargin(base,linear,quadratic,p3,0);
+            base(2,2)=base(2,2)+.6;
+            endpoint=observerInternal.motionRateMargin(base,linear,quadratic,p3,1);
+            quartic=observerInternal.motionRateMargin(base,linear,quadratic,p3,2);
+            testCase.verifyEqual([endpoint,quartic],[full,full],AbsTol=3e-9);
+        end
+
+        function degenerateRatePolynomialsKeepTheirEndpointMargins(testCase)
+            fixed=3*eye(10);slope=zeros(10);slope(1,6)=1;slope(6,1)=1;
+            curvature=zeros(10);curvature(6,6)=1;
+            [bound,~]=observerInternal.motionRateMargin(fixed,slope,curvature,[0;0;1],2);
+            testCase.verifyEqual(bound,(7-sqrt(5))/2,AbsTol=3e-9);
+            zero=observerInternal.motionRateMargin(fixed,zeros(10),zeros(10),[0;0;1],2);
+            testCase.verifyEqual(zero,3,AbsTol=1e-12);
+        end
+
         function insufficientGeometryRemainsZeroInformation(testCase)
             c=freshObserverTestConfig();c.initialState=[.2;8;0;-.1;0;0;.02];t=[0;.1];z=zeros(2,1);
             data=struct('highRate',struct('time',t,'longitudinalSpeed',8+z, ...
@@ -81,4 +117,17 @@ end
 
 function direction=unitDirection(stream)
     angle=2*pi*rand(stream);direction=[cos(angle);sin(angle)];
+end
+
+function [base,linear,quadratic,p3]=directionalFixture()
+    P=[2.59,-2.85,.30;-2.85,5.37,-.90;.30,-.90,.22];
+    p3=P(:,3);
+    upperRate=1.55;
+    drift0=observerInternal.translationDriftForm(P,0);
+    Q=diag([5.72;3.47;3.26;5.72;-.10;6.68])-drift0;
+    coupling=.25*kron(eye(2),p3);
+    base=[Q,zeros(6,2),coupling;zeros(2,6),8*eye(2),1.5*eye(2); ...
+        coupling.',1.5*eye(2),6*eye(2)];
+    linear=blkdiag(drift0-observerInternal.translationDriftForm(P,upperRate,0),zeros(4));
+    quadratic=blkdiag(drift0-observerInternal.translationDriftForm(P,0,upperRate^2),zeros(4));
 end
