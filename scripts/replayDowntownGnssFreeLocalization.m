@@ -13,6 +13,7 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
         mapFile
         outputFolder
         lateralDesign
+        options.MetricObjective (1,1) string {mustBeMember(options.MetricObjective,["regional","spectralCeiling"])}
         options.InitialPosePacket (1,1) struct=struct()
         options.Theta (1,1) double {mustBeReal,mustBeFinite,mustBePositive}
     end
@@ -39,6 +40,7 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
     motionSegment=recordedMotionSegmentAt(inputs.highRate.time,inputs.motionSegment,t);
     cfg=protocol.observer;
     if isfield(options,'Theta'),cfg.invariantObserver.theta=options.Theta;end
+    if isfield(options,'MetricObjective'),cfg.invariantObserver.metricObjective=options.MetricObjective;end
     prior=validateDowntownInitialPose(options.InitialPosePacket,ids(1),native(1));
     R=[cos(prior(3)),-sin(prior(3));sin(prior(3)),cos(prior(3))];v=R*[h.longitudinalSpeed(1);lat.lateralVelocity(1)];
     cfg.initialState=[prior(1);v(1);0;prior(2);v(2);0;prior(3)];

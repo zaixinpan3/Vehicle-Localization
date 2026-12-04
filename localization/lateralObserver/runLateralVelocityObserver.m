@@ -12,19 +12,20 @@ function estimate = runLateralVelocityObserver(measurements, design, cfg, output
 % Longitudinal speed rate is reconstructed as ax + vyObserver*estimatedYawRate.
 % Point transport uses estimated yaw rate and its LPV derivative. Time-varying
 % output maps must supply rates from a model or filter state equation; neither
-% map coefficients nor measured speeds are numerically differentiated here.
+% map coefficients nor velocity-output rates depend on wheel-speed differences.
 % Consumers must honor velocityValid for velocity/sideslip aiding and
 % yawRateValid for yaw-rate aiding. The latter tracks dynamic-model validity.
 % The default exponential-midpoint implementation freezes LPV coefficients
 % at the interval midpoint and exponentiates that affine flow. Speed-domain
-% boundary crossings split an interval; unavailable LPV flow remains held.
+% boundary crossings split an interval. On re-entry the two measured outputs
+% initialize the state before flow resumes.
 % Inputs are linearly interpolated between the two received endpoints,
 % as for RK4. This is not exact integration of time-varying dynamics.
 %
 % Input:
 %   measurements: aligned time, steeringAngle, longitudinalSpeed,
 %       longitudinalAcceleration, lateralAcceleration, yawRate, and optional
-%       dynamicValid series; design: current designLateralObserverGains result;
+%       dynamicValid and yawRateValid series; design: current designLateralObserverGains result;
 %       cfg: current lateralObserverConfig (optional).
 % Output:
 %   estimate: LPV state, output-point velocity, sideslip rate and validity.
@@ -54,10 +55,16 @@ function estimate = runLateralVelocityObserver(measurements, design, cfg, output
     gainNorm = zeros(sampleCount, 1);
     stateRate = zeros(sampleCount, 2);
     velocityValid = false(sampleCount, 1);
+    active = modelAvailable(sampleAt(measurements,1,0),settings);
+    restartTimes = zeros(0,1);
     for sampleIdx = 1:sampleCount
         sample = sampleAt(measurements, sampleIdx, 0.0);
-        [derivative, innovation, gain, valid] = ...
-            observerDerivative(state, sample, design, settings);
+        valid = modelAvailable(sample,settings);
+        if valid && ~active
+            state = algebraicState(sample,design.model);
+            restartTimes(end+1,1) = measurements.time(sampleIdx); %#ok<AGROW>
+        end
+        [derivative, innovation, gain] = observerDerivative(state, sample, design, valid);
         history(sampleIdx, :) = state.';
         innovationHistory(sampleIdx, :) = innovation.';
         gainNorm(sampleIdx) = norm(gain);
@@ -67,7 +74,10 @@ function estimate = runLateralVelocityObserver(measurements, design, cfg, output
             break;
         end
         dt = measurements.time(sampleIdx + 1) - measurements.time(sampleIdx);
-        state = exponentialInterval(state, measurements, sampleIdx, dt, design, settings);
+        [state,active,crossing] = exponentialInterval(state, measurements, sampleIdx, dt, design, settings, valid);
+        if isfinite(crossing)
+            restartTimes(end+1,1) = measurements.time(sampleIdx)+dt*crossing; %#ok<AGROW>
+        end
         assert(all(isfinite(state)), "The lateral observer diverged in interval %d.", sampleIdx);
     end
     % Reconstruct velocity rates from acceleration kinematics; no signal differences.
@@ -120,27 +130,25 @@ function estimate = runLateralVelocityObserver(measurements, design, cfg, output
     estimate.gainNorm = gainNorm;
     estimate.minimumDesignSpeedMps = settings.speedRange(1);
     estimate.scheduledSpeed = measurements.longitudinalSpeed;
-    estimate.scheduledSpeedRate = vxDot;
-    % This physical rate estimate does not certify the derivative of noisy
-    % scheduling measurements. The PDLF rate bound remains an assumption.
-    rateKnown = false(sampleCount,1);
-    rateWithinBounds = observerValid & vxDot >= settings.speedRateRange(1) & ...
-        vxDot <= settings.speedRateRange(2);
+    % Right derivative at interior knots and left derivative at the final knot.
+    slopes = diff(vx)./diff(measurements.time);
+    scheduleRate = [slopes;slopes(end)];
+    estimate.scheduledSpeedRate = scheduleRate;
+    rateWithinBounds = scheduleRate >= settings.speedRateRange(1) & ...
+        scheduleRate <= settings.speedRateRange(2);
     estimate.mode = mode;
     estimate.modeChanged = modeChanged;
     estimate.diagnostics = struct("dynamicModelEvaluated", observerValid, ...
         "sideSlipValid", velocityValid, "modeChanged", modeChanged, ...
         "sideSlipRateSource", "accelerationKinematics", ...
         "integrationMethod", "exponentialmidpoint", ...
-        "schedulingRateSource", "kinematicEstimate", ...
-        "schedulingRateKnown", rateKnown, "schedulingRateWithinBounds", rateWithinBounds);
+        "algebraicRestartTimes",restartTimes,"schedulingRateSource", "piecewiseLinearSpeed", ...
+        "schedulingRateKnown", true(sampleCount,1), "schedulingRateWithinBounds", rateWithinBounds);
     estimate.measurements = measurements;
 end
 
-function [derivative, innovation, gain, valid] = observerDerivative( ...
-        state, sample, design, settings)
+function [derivative, innovation, gain] = observerDerivative(state, sample, design, valid)
 % observerDerivative Evaluate only the two-state LPV observer.
-    valid = modelAvailable(sample, settings);
     if valid
         [lpvDerivative, innovation, gain] = ...
             dynamicObserverDerivative(state(1:2), sample, design);
@@ -152,12 +160,13 @@ function [derivative, innovation, gain, valid] = observerDerivative( ...
     derivative = lpvDerivative;
 end
 
-function state = exponentialInterval(state, measurements, sampleIdx, dt, design, settings)
+function [state,active,crossing] = exponentialInterval(state, measurements, sampleIdx, dt, design, settings, active)
 % exponentialInterval Resolve speed-domain boundaries before midpoint flow.
 % Boolean validity is conservative on the open interval: both endpoints
 % must be available. An isolated valid endpoint has zero integration time.
     speed = measurements.longitudinalSpeed(sampleIdx:sampleIdx+1);
     fractions = [0.0, 1.0];
+    crossing = NaN;
     if speed(2) ~= speed(1)
         crossings = (settings.speedRange - speed(1)) ./ (speed(2) - speed(1));
         fractions = sort([fractions, crossings(crossings > 0 & crossings < 1)]);
@@ -168,6 +177,11 @@ function state = exponentialInterval(state, measurements, sampleIdx, dt, design,
         sample = sampleAt(measurements, sampleIdx, (left+right)/2);
         h = dt*(right-left);
         valid = modelAvailable(sample, settings);
+        if valid && ~active
+            state = algebraicState(sampleAt(measurements,sampleIdx,left),design.model);
+            crossing = left;
+        end
+        active = valid;
         if valid
             rho = [sample.longitudinalSpeed; 1/sample.longitudinalSpeed];
             [A, C, D] = lateralObserverSupport.evaluateLateralModel(design.model, rho);
@@ -182,6 +196,11 @@ function state = exponentialInterval(state, measurements, sampleIdx, dt, design,
                 transition(1:2,3:4)*forcing;
         end
     end
+end
+
+function state = algebraicState(sample,model)
+    output=[sample.longitudinalSpeed*sample.lateralAcceleration;sample.yawRate];
+    state=model.C\(output-sample.longitudinalSpeed*model.D1*sample.steeringAngle);
 end
 
 function valid = modelAvailable(sample, settings)
@@ -232,16 +251,21 @@ function sample = sampleAt(measurements, sampleIdx, stepFraction)
     sample = struct();
     for fieldName = numericFields
         series = measurements.(fieldName);
-        sample.(fieldName) = ((1.0 - stepFraction) .* series(sampleIdx,:)) + ...
-            (stepFraction .* series(nextIdx,:));
+        if stepFraction==0
+            sample.(fieldName)=series(sampleIdx,:);
+        elseif stepFraction==1
+            sample.(fieldName)=series(nextIdx,:);
+        else
+            sample.(fieldName)=(1-stepFraction)*series(sampleIdx,:)+stepFraction*series(nextIdx,:);
+        end
     end
+    available = measurements.observerInputValid;
     if stepFraction <= 0.0
-        sample.dynamicValid = measurements.dynamicValid(sampleIdx);
+        sample.dynamicValid = available(sampleIdx);
     elseif stepFraction >= 1.0
-        sample.dynamicValid = measurements.dynamicValid(nextIdx);
+        sample.dynamicValid = available(nextIdx);
     else
-        sample.dynamicValid = measurements.dynamicValid(sampleIdx) && ...
-            measurements.dynamicValid(nextIdx);
+        sample.dynamicValid = available(sampleIdx) && available(nextIdx);
     end
 end
 
@@ -257,10 +281,21 @@ function measurements = normalizeMeasurements(measurements)
     end
     sampleCount = numel(measurements.time);
     assert(sampleCount >= 2, "measurements must contain at least two samples.");
+    gyroValid=true(sampleCount,1);
+    if isfield(measurements,'yawRateValid')
+        mask=measurements.yawRateValid(:);
+        assert(numel(mask)==sampleCount && all(ismember(mask,[0,1])), ...
+            'VehicleLocalization:InvalidMotionValidity','Invalid native gyro validity mask.');
+        gyroValid=logical(mask);
+    end
     for fieldName = requiredFields
         series = double(measurements.(fieldName)(:));
-        assert(numel(series) == sampleCount && all(isfinite(series)), ...
-            "measurements.%s must be a finite series aligned with measurements.time.", fieldName);
+        assert(numel(series)==sampleCount,"measurements.%s must align with time.",fieldName);
+        if fieldName=="yawRate"
+            assert(all(isfinite(series(gyroValid))),"Admitted gyro measurements must be finite.");
+        else
+            assert(all(isfinite(series)),"measurements.%s must be finite.",fieldName);
+        end
         measurements.(fieldName) = series;
     end
     if isfield(measurements, "dynamicValid")
@@ -272,6 +307,7 @@ function measurements = normalizeMeasurements(measurements)
     else
         measurements.dynamicValid = true(sampleCount, 1);
     end
+    measurements.observerInputValid = measurements.dynamicValid & gyroValid;
     assert(all(diff(measurements.time) > 0), "measurements.time must be strictly increasing.");
     assert(all(measurements.longitudinalSpeed >= 0), ...
         "measurements.longitudinalSpeed must be nonnegative.");

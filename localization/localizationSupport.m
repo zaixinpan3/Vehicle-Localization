@@ -238,6 +238,12 @@ classdef localizationSupport
             validateattributes(z.mapCurvatureLoss,{'double'},{'real','finite','scalar','nonnegative'});
             validateattributes(z.headingRadiusRad,{'double'},{'real','finite','scalar','nonnegative'});
             validateattributes(z.allowPartialPlanarBlocks,{'logical'},{'scalar'});
+            if isfield(z,'metricObjective')
+                objective=string(z.metricObjective);
+                assert(isscalar(objective) && ismember(objective,["spectralCeiling","regional"]), ...
+                    'VehicleLocalization:UnknownMetricObjective','Unknown metric synthesis objective.');
+                inputs.metricObjective=objective;
+            end
             inputs.mapCurvatureLoss=z.mapCurvatureLoss;
             inputs.headingRadiusRad=z.headingRadiusRad;
             inputs.allowPartialPlanarBlocks=z.allowPartialPlanarBlocks;
@@ -333,6 +339,10 @@ classdef localizationSupport
             assert(design.verification.certified,'VehicleLocalization:InfeasibleInvariantDesign', ...
                 'Recovered full metric fails the coupling check (upper bound %.9g).', ...
                 design.verification.worstVertexEigenvalue);
+            if isfield(inputs,'metricObjective') && inputs.metricObjective=="spectralCeiling"
+                [design,performance]=observerInternal.jointMotionMetric(design,cfg,options);
+                design.metricOptimization=performance;
+            end
         end
 
         function v=verifyInvariantDesign(design,cfg)
@@ -401,7 +411,7 @@ classdef localizationSupport
                 'upstreamYawRateRequired',false,'allAuxiliaryOutputsRequired',false,'scope',scope);
             if valid
                 v.motionDissipation=observerInternal.motionDissipation(design,cfg);
-                v.certified=v.motionDissipation.commonMargin>0;
+                v.certified=v.motionDissipation.budgetsValid && v.motionDissipation.commonMargin>0;
             end
         end
 

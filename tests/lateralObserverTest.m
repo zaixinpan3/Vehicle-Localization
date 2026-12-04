@@ -338,19 +338,26 @@ classdef lateralObserverTest < matlab.unittest.TestCase
                 L*([measuredSpeed*ay; state(2) + noise(2)] - C*estimate - Dm*measuredDelta);
             residual = (A - Am)*state + model.B*(delta - measuredDelta) - ...
                 L(:, 1)*((measuredSpeed/speed - 1)*C(1, :)*state + measuredSpeed*model.B(1)*(delta - measuredDelta));
+            N1=design.gainRecoveryMatrix\design.gainBasis.accelerationReciprocal;
+            mismatch=(speed-measuredSpeed)*model.A1*state + ...
+                (1/speed-1/measuredSpeed)*(model.A2-N1*C(1,:))*state;
+            steering=(model.B-N1*model.D1(1))*(delta-measuredDelta);
+            testCase.verifyEqual(residual,mismatch+steering,AbsTol=1e-12);
+            testCase.verifyLessThanOrEqual(norm(mismatch),design.schedulingMismatchGain*abs(speed-measuredSpeed)*norm(state));
             expected = (Am - L*C)*error - L*diag([measuredSpeed; 1])*noise + residual;
             testCase.verifyEqual(plantRate - observerRate, expected, AbsTol=1e-12);
         end
 
-        function speedRateDiagnosticsUseKinematicsNotWheelDifferences(testCase)
+        function schedulingAndPhysicalVelocityUseTheirRespectiveRates(testCase)
             measurements = testCase.constantSpeedMeasurements(.03, 10);
             measurements.longitudinalSpeed = [10;10.02;10.08;10.02];
             measurements.longitudinalAcceleration(:) = 50;
             estimate = runLateralVelocityObserver(measurements, testCase.CurrentDesign, testCase.CurrentDesign.cfg);
-            testCase.verifyEqual(estimate.scheduledSpeedRate, 50*ones(4,1), AbsTol=1e-10);
-            testCase.verifyFalse(any(estimate.diagnostics.schedulingRateWithinBounds));
-            testCase.verifyFalse(any(estimate.diagnostics.schedulingRateKnown));
-            testCase.verifyEqual(estimate.diagnostics.schedulingRateSource,"kinematicEstimate");
+            testCase.verifyEqual(estimate.longitudinalSpeedRate,50*ones(4,1),AbsTol=1e-10);
+            testCase.verifyEqual(estimate.scheduledSpeedRate,[2;6;-6;-6],AbsTol=1e-10);
+            testCase.verifyEqual(estimate.diagnostics.schedulingRateWithinBounds,[true;false;false;false]);
+            testCase.verifyTrue(all(estimate.diagnostics.schedulingRateKnown));
+            testCase.verifyEqual(estimate.diagnostics.schedulingRateSource,"piecewiseLinearSpeed");
             testCase.verifyTrue(all(estimate.velocityValid));
         end
 

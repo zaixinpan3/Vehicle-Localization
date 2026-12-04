@@ -101,6 +101,30 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverContinuous
             testCase.verifyGreaterThan(min(modes.margin(both)-modes.zeroPlanarCreditMargin(both)),1e-3);
         end
 
+        function jointMetricProtectsModeAndPoseFloors(testCase)
+            cfg=mncavFullObserverConfig(DesignOverride=struct('metricObjective',"spectralCeiling"));
+            c=freshObserverTestConfig(cfg);
+            design=c.invariantDesign;
+            testCase.assertTrue(design.metricOptimization.accepted);
+            metrics=design.verification;
+            testCase.verifyLessThan(metrics.maximumEigenvalueP,design.metricOptimization.referenceSpectralCeiling);
+            testCase.verifyGreaterThanOrEqual(metrics.motionDissipation.margin+1e-7,design.metricOptimization.referenceModeMargins);
+            testCase.verifyTrue(metrics.motionDissipation.budgetsValid);
+            support=design.metricOptimization.referencePoseEnergyPerRadiusSquared;
+            blocks={design.P(1:3,1:3),design.P(7:8,7:8)};
+            for i=1:2
+                e=zeros(size(blocks{i},1),1);e(1)=1;
+                testCase.verifyGreaterThanOrEqual(1/(e.'*(blocks{i}\e)),support(i)*(1-1e-7));
+            end
+            % Both partial blocks at the declared radius require a positive budget.
+            row=find(all(metrics.motionDissipation.masks==[1 0 1 0 1],2));
+            design.motionMaskBudgets(row,:)=0;
+            checked=localizationSupport.verifyInvariantDesign(design,c);
+            testCase.verifyFalse(checked.certified);
+            c.invariantObserver.metricObjective="regional";
+            testCase.verifyError(@()localizationSupport.runtime(c),'VehicleLocalization:StaleInvariantDesign');
+        end
+
         function aSingleCreditPreservesTheIsotropicMinimum(testCase)
             [base,linear,quadratic,p3]=directionalFixture();
             base(4:6,4:6)=base(1:3,1:3);

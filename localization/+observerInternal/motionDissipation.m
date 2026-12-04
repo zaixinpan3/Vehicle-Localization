@@ -22,30 +22,28 @@ function certificate=motionDissipation(design,cfg,options)
     omega=cfg.maximumBodyYawRate/z.theta;
     coupling=localizationSupport.yawCouplingBound(cfg)/z.theta^2;
     P=design.P(1:3,1:3);
-    U=coupling*kron(eye(2),P(:,3));
-    drift0=observerInternal.translationDriftForm(P,0,0);
-    linear=blkdiag(drift0-observerInternal.translationDriftForm(P,omega,0),zeros(4));
-    quadratic=blkdiag(drift0-observerInternal.translationDriftForm(P,0,omega^2),zeros(4));
+    position=2*floor(1)-design.inputs.mapCurvatureLoss;
+    heading=2*floor(3)-design.inputs.mapCurvatureLoss;
+    budgets=zeros(n,3);
+    budgetsValid=true;
     margin=zeros(n,1);zeroMargin=margin;
     for k=1:n
         mask=masks(k,:);
-        present=[any(mask(1:2));any(mask(3:4))];
-        partial=[xor(mask(1),mask(2));xor(mask(3),mask(4))];
+        [gram,present,partial]=observerInternal.motionBudgetGram(mask,speed,z.theta,z.headingRadiusRad);
         budget=design.motionBudget;
         if ~any(partial)
             budget=[z.headingRadiusRad^2*sum(speed(present).^2)/(8*z.theta);0;0];
         else
             budget(2:3)=budget(2:3).*partial;
         end
-        % The off-diagonals of the remainder Gram are nonnegative. Removing
-        % rows or derivative coordinates preserves a diagonal majorant.
-        position=2*floor(1)-design.inputs.mapCurvatureLoss;
-        heading=2*floor(3)-design.inputs.mapCurvatureLoss-budget(1);
-        psi=design.P(7:8,7:8);
-        yaw=-2*psi(1,2)+2*mask(5)/z.theta;
-        Q=diag(repmat([position;-budget(2:3)],2,1))-drift0;
-        base=[Q,zeros(6,2),U;zeros(2,6),heading*eye(2),psi(1,1)*eye(2); ...
-            U.',psi(1,1)*eye(2),yaw*eye(2)];
+        if isfield(design,'motionMaskBudgets')
+            validateattributes(design.motionMaskBudgets,{'double'},{'finite','real','size',[n,3]});
+            budget=design.motionMaskBudgets(k,:).';
+        end
+        budgetsValid=budgetsValid && min(eig(diag(budget)-gram))>=-32*eps(max(1,norm(gram)));
+        budgets(k,:)=budget.';
+        [base,linear,quadratic]=observerInternal.motionPencil(P,design.P(7:8,7:8), ...
+            position,heading,coupling,omega,z.theta,mask,budget);
         verify=@(fraction) verifiedMargin(base,linear,quadratic,P(:,3), ...
             mask,partial,speed,z.theta,fraction);
         zeroMargin(k)=verify([0;0]);
@@ -73,7 +71,7 @@ function certificate=motionDissipation(design,cfg,options)
         margin(k)=verify(eta(k,:).');
     end
     certificate=struct('masks',masks,'retention',eta,'margin',margin, ...
-        'zeroPlanarCreditMargin',zeroMargin,'commonMargin',min(margin));
+        'zeroPlanarCreditMargin',zeroMargin,'commonMargin',min(margin),'budgets',budgets,'budgetsValid',budgetsValid);
     if solve
         % NaN indicates a mask handled analytically. Solver objectives are
         % numerical estimates. The independent check supplies each margin.
@@ -94,7 +92,7 @@ function [selected,solverCode,objective]=optimizeFractions(base,linear,quadratic
             constraints=[constraints,fraction(i)==0,cost(i)==0]; %#ok<AGROW>
         end
     end
-    shifted=base+diag(allocation(mask,speed,theta,fraction,cost))-lambda*eye(10);
+    shifted=base+diag(observerInternal.motionCreditDiagonal(mask,speed,theta,fraction,cost))-lambda*eye(10);
     if ~any(linear(:)) && ~any(quadratic(:))
         interval=(shifted>=0);
     elseif doublePartial
@@ -114,13 +112,8 @@ function [selected,solverCode,objective]=optimizeFractions(base,linear,quadratic
     end
 end
 
-function extra=allocation(mask,speed,theta,eta,cost)
-    credit=[0;eta(1)*mask(1);eta(2)*mask(3);0;eta(1)*mask(2);eta(2)*mask(4)];
-    extra=(2/theta)*[credit;-sum(speed.^2.*cost)*ones(2,1);zeros(2,1)];
-end
-
 function [bound,x]=verifiedMargin(base,linear,quadratic,p3,mask,partial,speed,theta,fraction)
-    extra=allocation(mask,speed,theta,fraction,fraction./(1-fraction));
+    extra=observerInternal.motionCreditDiagonal(mask,speed,theta,fraction,fraction./(1-fraction));
     [bound,x]=observerInternal.motionRateMargin(base+diag(extra),linear,quadratic, ...
         p3,nnz(partial & fraction>0));
 end

@@ -42,6 +42,11 @@ function design = designLateralObserverGains(cfg)
     design.gainRecoveryMatrix = value(variables.X);
     design.gainBasis = struct('accelerationReciprocal', value(variables.basis.accelerationReciprocal), ...
         'yawConstant', value(variables.basis.yawConstant), 'yawSpeed', value(variables.basis.yawSpeed));
+    % Bound ||d_rho|| / (|vx-vs| ||x||) when both speeds lie in the domain.
+    % The spectral norm is convex in the scalar 1/(vx*vs).
+    N1=design.gainRecoveryMatrix\design.gainBasis.accelerationReciprocal;
+    reciprocal=model.A2-N1*model.C(1,:);
+    design.schedulingMismatchGain=max(arrayfun(@(v) norm(model.A1-reciprocal/v^2,2),polytope.speedRange));
     design.vertexLyapunovMatrices = zeros(2, 2, 3);
     design.vertexY = zeros(2, 2, 3);
     design.vertexGains = zeros(2, 2, 3);

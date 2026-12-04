@@ -20,8 +20,11 @@ function cfg=mncavFullObserverConfig(options)
     % reproduce the nominal synthesis used for the original replay results.
     theta=[];
     if isfield(options,'Theta'),theta=options.Theta;end
+    % The regional metric is deployed. The spectralCeiling objective jointly
+    % designs the metric and motion credits at the same solved scale.
     z=struct('theta',theta,'lambda',.05,'margin',1e-7,'solver',"sedumi", ...
-        'mapCurvatureLoss',.03,'headingRadiusRad',.10,'allowPartialPlanarBlocks',true);
+        'mapCurvatureLoss',.03,'headingRadiusRad',.10,'allowPartialPlanarBlocks',true, ...
+        'metricObjective',"regional");
     assert(all(ismember(fieldnames(options.DesignOverride),fieldnames(z))), ...
         'VehicleLocalization:UnknownDesignOption','Unknown global observer design option.');
     for name=string(fieldnames(options.DesignOverride)).',z.(name)=options.DesignOverride.(name);end

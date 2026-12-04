@@ -69,7 +69,9 @@ classdef lateralObserverIntegrationTest < matlab.unittest.TestCase
             split = testCase.measurements([0;.05;.1],[0;1;2]);
             a = runLateralVelocityObserver(coarse,testCase.Design,cfg);
             b = runLateralVelocityObserver(split,testCase.Design,cfg);
-            testCase.verifyEqual(b.state(2,:),cfg.observer.initialState.',AbsTol=0);
+            testCase.verifyEqual(b.state(2,:),[0,0],AbsTol=0);
+            testCase.verifyEqual(a.diagnostics.algebraicRestartTimes,.05,AbsTol=1e-14);
+            testCase.verifyEqual(b.diagnostics.algebraicRestartTimes,.05,AbsTol=1e-14);
             testCase.verifyEqual(a.state(end,:),b.state(end,:),AbsTol=1e-12);
         end
 
@@ -85,15 +87,38 @@ classdef lateralObserverIntegrationTest < matlab.unittest.TestCase
             testCase.verifyFalse(a.velocityValid(end));
         end
 
-        function unavailableEndpointsDoNotInjectAtAnIsolatedValidSample(testCase)
+        function reentryUsesTheCurrentVirtualOutput(testCase)
             cfg = testCase.Design.cfg;
             cfg.observer.initialState = [.4;.02];
             m = testCase.measurements([0;.1;.2;.3],2);
             m.dynamicValid = [true;false;true;true];
+            model=testCase.Design.model;
+            truth=[-.3;.07];noise=[.1;-.002];
+            vx=2.1;vs=2;m.steeringAngle(3)=.02;
+            m.lateralAcceleration(3)=model.C(1,:)*truth/vx+model.D1(1)*m.steeringAngle(3)+noise(1);
+            m.yawRate(3)=truth(2)+noise(2);
             actual = runLateralVelocityObserver(m,testCase.Design,cfg);
-            testCase.verifyEqual(actual.state(1:3,:),repmat([.4,.02],3,1),AbsTol=0);
+            resetError=model.C\[(vs/vx-1)*model.C(1,:)*truth+vs*noise(1);noise(2)];
+            testCase.verifyEqual(actual.state(1:2,:),repmat([.4,.02],2,1),AbsTol=0);
+            testCase.verifyEqual(actual.state(3,:).',(truth+resetError),AbsTol=1e-13);
+            testCase.verifyEqual(actual.diagnostics.algebraicRestartTimes,.2,AbsTol=1e-14);
+            testCase.verifyEqual(actual.innovation(3,:),[0,0],AbsTol=1e-13);
             testCase.verifyGreaterThan(norm(actual.state(4,:)-actual.state(3,:)),.01);
             testCase.verifyEqual(actual.velocityValid,m.dynamicValid);
+        end
+
+        function missingGyroDefersTheReset(testCase)
+            cfg=testCase.Design.cfg;
+            cfg.observer.initialState=[.3;.2];
+            m=testCase.measurements([0;.1;.2;.3],3);
+            m.dynamicValid=[false;true;true;true];
+            m.yawRateValid=[true;false;true;true];
+            m.yawRate=[0;NaN;.02;.02];
+            actual=runLateralVelocityObserver(m,testCase.Design,cfg);
+            testCase.verifyEqual(actual.state(2,:),cfg.observer.initialState.');
+            testCase.verifyEqual(actual.yawRateValid,[false;false;true;true]);
+            testCase.verifyEqual(actual.yawRate(3),.02,AbsTol=1e-14);
+            testCase.verifyEqual(actual.diagnostics.algebraicRestartTimes,.2);
         end
 
         function singularLinearPartIntegratesAConstantForcing(testCase)
