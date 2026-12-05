@@ -30,7 +30,10 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverContinuous
         end
         function fixedGainMarginsCoverNonlinearMotionAndSignedDrift(testCase)
             cfg=freshObserverTestConfig();d=cfg.invariantDesign;
-            modes=d.verification.motionDissipation;
+            testCase.verifyFalse(isfield(d,'motionRetention'));
+            testCase.verifyFalse(isfield(d.verification,'motionDissipation'));
+            options=observerInternal.globalSolverOptions(cfg.invariantObserver.solver);
+            modes=observerInternal.motionDissipation(d,cfg,options);
             testCase.verifySize(modes.masks,[32,5]);
             testCase.verifyGreaterThan(modes.commonMargin,cfg.invariantObserver.lambda);
             testCase.verifyGreaterThanOrEqual(modes.margin+1e-12,modes.zeroPlanarCreditMargin);
@@ -91,11 +94,11 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverContinuous
             verified=observerInternal.motionRateMargin(base,linear,quadratic,p3,2);
             testCase.verifyEqual(value(lambda),verified,AbsTol=2e-7);
             testCase.verifyLessThan(value(lambda),.74);
-            modes=cfg.invariantDesign.verification.motionDissipation;
+            modes=observerInternal.motionDissipation(cfg.invariantDesign,cfg,options);
             m=modes.masks;
             both=xor(m(:,1),m(:,2)) & xor(m(:,3),m(:,4));
             testCase.verifyEqual(nnz(both),8);
-            solve=cfg.invariantDesign.motionOptimization;
+            solve=modes.optimization;
             testCase.verifyEqual(solve.masks,m);
             testCase.verifyLessThan(max(abs(solve.solverObjective(both)-modes.margin(both))),2e-6);
             testCase.verifyGreaterThan(min(modes.margin(both)-modes.zeroPlanarCreditMargin(both)),1e-3);
@@ -120,6 +123,9 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverContinuous
             row=find(all(metrics.motionDissipation.masks==[1 0 1 0 1],2));
             design.motionMaskBudgets(row,:)=0;
             checked=localizationSupport.verifyInvariantDesign(design,c);
+            testCase.verifyFalse(checked.certified);
+            incomplete=rmfield(design,'motionRetention');
+            checked=localizationSupport.verifyInvariantDesign(incomplete,c);
             testCase.verifyFalse(checked.certified);
             c.invariantObserver.metricObjective="regional";
             testCase.verifyError(@()localizationSupport.runtime(c),'VehicleLocalization:StaleInvariantDesign');

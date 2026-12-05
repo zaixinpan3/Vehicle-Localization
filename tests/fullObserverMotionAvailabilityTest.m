@@ -73,6 +73,18 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverMotionAvai
             testCase.verifyFalse(second.diagnostics.directionalLossLmiVerified);
             testCase.verifyEqual(second.diagnostics.allAuxiliaryOutputsAvailable(3),false);
         end
+        function optionalMarginVerificationPreservesMotionUpdates(testCase)
+            [d,l,c]=fixture();
+            d.highRate.bodyAccelerationValid=true(numel(l.time),2);
+            d.highRate.bodyAccelerationValid(2:4,2)=false;
+            l.yawRate(:)=.12;
+            regional=execute(d,l,c);
+            testCase.verifyEqual(regional.diagnostics.fixedGainMotionDecayMargin, ...
+                repmat(c.invariantDesign.lambda,numel(l.time),1));
+            c.invariantDesign.motionRetention=zeros(32,2);
+            detailed=execute(d,l,c);
+            testCase.verifyEqual(detailed.internalState,regional.internalState);
+        end
         function defaultMasksPreserveTheExistingRuntime(testCase)
             [d,l,c]=fixture();a=execute(d,l,c);
             d.highRate.bodyVelocityValid=true(size(l.time));

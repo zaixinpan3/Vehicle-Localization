@@ -261,7 +261,7 @@ classdef localizationSupport
             selection="specified";
             if automatic
                 cfg.invariantObserver.theta=[];
-                [~,cfg.invariantObserver.theta]=globalObserverHighGainRegion(cfg);
+                [~,cfg.invariantObserver.theta]=observerInternal.regionalGain(cfg,false,true);
                 selection="sdp";
                 if cfg.maximumBodyYawRate==0,selection="zero-rate";end
             end
@@ -332,9 +332,6 @@ classdef localizationSupport
             Ppsi=[a,b;b,a+2*b^2/a];
             design=struct('P',blkdiag(Pp,Pp,Ppsi),'lambda',z.lambda, ...
                 'inputs',inputs,'scaleSelection',selection,'motionBudget',budget,'solverStatus',result.problem,'solverInfo',string(result.info));
-            allocation=observerInternal.motionDissipation(design,cfg,options);
-            design.motionRetention=allocation.retention;
-            design.motionOptimization=allocation.optimization;
             design.verification=localizationSupport.verifyInvariantDesign(design,cfg);
             assert(design.verification.certified,'VehicleLocalization:InfeasibleInvariantDesign', ...
                 'Recovered full metric fails the coupling check (upper bound %.9g).', ...
@@ -409,7 +406,9 @@ classdef localizationSupport
                 'additionalOutputCount',4,'matchedAuxiliaryGain',true, ...
                 'yawRateGainPerSecond',yawRateGain,'independentYawRateCorrection',true, ...
                 'upstreamYawRateRequired',false,'allAuxiliaryOutputsRequired',false,'scope',scope);
-            if valid
+            if ~isfield(design,'motionRetention')
+                v.certified=valid && ~isfield(design,'motionMaskBudgets') && ~isfield(design,'motionOptimization');
+            elseif valid
                 v.motionDissipation=observerInternal.motionDissipation(design,cfg);
                 v.certified=v.motionDissipation.budgetsValid && v.motionDissipation.commonMargin>0;
             end

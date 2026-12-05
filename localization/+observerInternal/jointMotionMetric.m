@@ -2,7 +2,10 @@ function [design,info]=jointMotionMetric(seed,cfg,options)
 % Minimize the spectral ceiling with seed mode margins and pose support floors.
     z=cfg.invariantObserver;
     theta=z.theta;
-    ref=seed.verification.motionDissipation;
+    ref=observerInternal.motionDissipation(seed,cfg,options);
+    seed.motionRetention=ref.retention;
+    seed.motionOptimization=ref.optimization;
+    seed.verification.motionDissipation=ref;
     masks=ref.masks;
     floors=min(localizationSupport.poseSourceBounds(cfg),[],2);
     pos=2*floors(1)-seed.inputs.mapCurvatureLoss;
