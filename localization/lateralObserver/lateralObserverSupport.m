@@ -5,6 +5,10 @@ classdef lateralObserverSupport
 % verify the vehicle parameters of a stored design.
 % Example: K = lateralObserverSupport.scheduleLateralObserverGain(design,speed).
 
+    properties (Constant)
+        certificateMethod = "column-affine-coupled-iss-v14"
+    end
+
     methods (Static)
         function model = lateralBicycleModel(vehicle)
         % lateralBicycleModel Build the nominal bicycle model with outputs [Vx*ay; r].
@@ -139,13 +143,16 @@ classdef lateralObserverSupport
             end
         end
 
-        function Y = evaluateLateralGainBasis(basis, rho)
-        % evaluateLateralGainBasis Independent affine acceleration/yaw columns.
+        function [Y, noise] = evaluateLateralGainBasis(basis, rho)
+        % evaluateLateralGainBasis Transformed virtual-output and physical-noise gains.
         % The lifted coordinates rho=[v;q] need not satisfy v*q=1 here.
             rho = double(rho(:));
             assert(numel(rho) == 2 && all(isfinite(rho)), "rho must contain two finite coordinates.");
-            Y = [rho(2)*basis.accelerationReciprocal, ...
-                basis.yawConstant + rho(1)*basis.yawSpeed];
+            yaw = basis.yawConstant + rho(1)*basis.yawSpeed + rho(2)*basis.yawReciprocal;
+            Y = [basis.accelerationConstant + rho(2)*basis.accelerationReciprocal, yaw];
+            if nargout > 1
+                noise = [rho(1)*basis.accelerationConstant + basis.accelerationReciprocal, yaw];
+            end
         end
 
         function [L, P, Pdot] = scheduleLateralObserverGain(design, longitudinalSpeed, speedRate)

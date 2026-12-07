@@ -30,8 +30,8 @@ classdef lateralObserverTest < matlab.unittest.TestCase
             % Exercise measurement wiring with deterministic gains independently
             % of the optimization objective and solver tolerances.
             design.gainRecoveryMatrix = eye(2);
-            design.gainBasis = struct('accelerationReciprocal', [1;0], ...
-                'yawConstant', [0;1], 'yawSpeed', zeros(2,1));
+            design.gainBasis = struct('accelerationConstant', zeros(2,1), 'accelerationReciprocal', [1;0], ...
+                'yawConstant', [0;1], 'yawSpeed', zeros(2,1), 'yawReciprocal', zeros(2,1));
             cfg = design.cfg;
             measurements = testCase.constantSpeedMeasurements(.02, 12);
             baseline = runLateralVelocityObserver(measurements, design, cfg);
@@ -156,22 +156,30 @@ classdef lateralObserverTest < matlab.unittest.TestCase
                 'VehicleLocalization:InvalidProcessScale');
         end
 
-        function invalidAccelerationColumnIsRejected(testCase)
+        function invalidGainBasisIsRejected(testCase)
             design = testCase.CurrentDesign;
-            design.gainBasis.accelerationReciprocal(1) = NaN;
-            testCase.verifyError(@() runLateralVelocityObserver( ...
-                testCase.constantSpeedMeasurements(.1, 10), design, design.cfg), ...
-                'VehicleLocalization:InvalidLateralGainBasis');
+            measurements = testCase.constantSpeedMeasurements(.1, 10);
+            for name = ["accelerationConstant","accelerationReciprocal","yawConstant","yawSpeed","yawReciprocal"]
+                invalid = design;
+                invalid.gainBasis.(name)(1) = NaN;
+                testCase.verifyError(@() runLateralVelocityObserver(measurements, invalid, design.cfg), ...
+                    'VehicleLocalization:InvalidLateralGainBasis');
+            end
+            old = design;
+            old.certificateMethod = "column-affine-coupled-iss-v13";
+            old.gainBasis = rmfield(old.gainBasis,{'accelerationConstant','yawReciprocal'});
+            testCase.verifyError(@() runLateralVelocityObserver(measurements, old, design.cfg), ...
+                'VehicleLocalization:InvalidLateralDesign');
         end
 
-        function reciprocalGainKeepsPhysicalNoiseChannelSpeedIndependent(testCase)
+        function physicalNoiseGainUsesAllFiveVectors(testCase)
             design = testCase.CurrentDesign;
-            K = design.gainRecoveryMatrix\design.gainBasis.accelerationReciprocal;
-            for speed = linspace(1,30,101)
+            basis = design.gainBasis;
+            for speed = linspace(1,30,31)
                 L = lateralObserverSupport.scheduleLateralObserverGain(design,speed);
-                Dnu = L*diag([speed,1]);
-                testCase.verifyEqual(L(:,1), K/speed, AbsTol=1e-10);
-                testCase.verifyEqual(Dnu(:,1), K, AbsTol=1e-10);
+                expected = [speed*basis.accelerationConstant + basis.accelerationReciprocal, ...
+                    basis.yawConstant + speed*basis.yawSpeed + basis.yawReciprocal/speed];
+                testCase.verifyEqual(design.gainRecoveryMatrix*L*diag([speed,1]),expected,AbsTol=1e-10);
             end
         end
 
@@ -338,7 +346,8 @@ classdef lateralObserverTest < matlab.unittest.TestCase
                 L*([measuredSpeed*ay; state(2) + noise(2)] - C*estimate - Dm*measuredDelta);
             residual = (A - Am)*state + model.B*(delta - measuredDelta) - ...
                 L(:, 1)*((measuredSpeed/speed - 1)*C(1, :)*state + measuredSpeed*model.B(1)*(delta - measuredDelta));
-            N1=design.gainRecoveryMatrix\design.gainBasis.accelerationReciprocal;
+            N1=design.gainRecoveryMatrix\(measuredSpeed*design.gainBasis.accelerationConstant + ...
+                design.gainBasis.accelerationReciprocal);
             mismatch=(speed-measuredSpeed)*model.A1*state + ...
                 (1/speed-1/measuredSpeed)*(model.A2-N1*C(1,:))*state;
             steering=(model.B-N1*model.D1(1))*(delta-measuredDelta);
@@ -346,6 +355,20 @@ classdef lateralObserverTest < matlab.unittest.TestCase
             testCase.verifyLessThanOrEqual(norm(mismatch),design.schedulingMismatchGain*abs(speed-measuredSpeed)*norm(state));
             expected = (Am - L*C)*error - L*diag([measuredSpeed; 1])*noise + residual;
             testCase.verifyEqual(plantRate - observerRate, expected, AbsTol=1e-12);
+        end
+
+        function speedMismatchBoundCoversIndependentSpeedEndpoints(testCase)
+            design = testCase.CurrentDesign;
+            model = design.model;
+            worst = 0;
+            for measuredSpeed = design.polytope.speedRange
+                L = lateralObserverSupport.scheduleLateralObserverGain(design,measuredSpeed);
+                for trueSpeed = design.polytope.speedRange
+                    coefficient = model.A1 - (model.A2 - measuredSpeed*L(:,1)*model.C(1,:))/(trueSpeed*measuredSpeed);
+                    worst = max(worst,norm(coefficient,2));
+                end
+            end
+            testCase.verifyEqual(design.schedulingMismatchGain,worst,AbsTol=1e-12,RelTol=1e-12);
         end
 
         function schedulingAndPhysicalVelocityUseTheirRespectiveRates(testCase)
@@ -378,22 +401,25 @@ classdef lateralObserverTest < matlab.unittest.TestCase
         function affineGainIsIndependentOfTheScheduledMetric(testCase)
             design = testCase.CurrentDesign;
             design.gainRecoveryMatrix = [2,.3;-.2,1.5];
-            design.gainBasis = struct('accelerationReciprocal', design.gainRecoveryMatrix(:,1), 'yawConstant', [3;-1], 'yawSpeed', [-.2;.3]);
+            design.gainBasis = struct('accelerationConstant', [.5;-.7], ...
+                'accelerationReciprocal', design.gainRecoveryMatrix(:,1), 'yawConstant', [3;-1], ...
+                'yawSpeed', [-.2;.3], 'yawReciprocal',[.8;-.1]);
             [L, P] = lateralObserverSupport.scheduleLateralObserverGain(design, 12.3);
             design.vertexLyapunovMatrices = cat(3, 2*eye(2), 5*eye(2), 3*eye(2));
             [sameL, differentP] = lateralObserverSupport.scheduleLateralObserverGain(design, 12.3);
-            expectedY = [design.gainRecoveryMatrix(:,1)/12.3, [3;-1]+12.3*[-.2;.3]];
+            expectedY = [[.5;-.7]+design.gainRecoveryMatrix(:,1)/12.3, [3;-1]+12.3*[-.2;.3]+[.8;-.1]/12.3];
             testCase.verifyEqual(sameL, L, AbsTol=0);
             testCase.verifyGreaterThan(norm(differentP - P), .1);
             testCase.verifyEqual(design.gainRecoveryMatrix*L, expectedY, AbsTol=1e-12, RelTol=1e-12);
             testCase.verifyGreaterThan(norm(differentP*L - expectedY), .1);
         end
 
-        function accelerationNoiseCorrectionDoesNotGrowWithSpeed(testCase)
+        function accelerationNoiseCorrectionUsesTheMeasuredSpeed(testCase)
             design = testCase.CurrentDesign;
             cfg = design.cfg;
-            expected = design.gainRecoveryMatrix\design.gainBasis.accelerationReciprocal*.1;
             for speed = [1, 3, 12, 30]
+                expected = .1*(design.gainRecoveryMatrix\(speed*design.gainBasis.accelerationConstant + ...
+                    design.gainBasis.accelerationReciprocal));
                 measurements = testCase.constantSpeedMeasurements(.01, speed);
                 measurements.lateralAcceleration(:) = .1;
                 estimate = runLateralVelocityObserver(measurements, design, cfg);
@@ -405,16 +431,19 @@ classdef lateralObserverTest < matlab.unittest.TestCase
         function affineNoiseExtensionIsRequiredAtTheAuxiliaryVertex(testCase)
             design = testCase.CurrentDesign;
             design.gainRecoveryMatrix = [2,.3;-.2,1.5];
-            basis = struct('accelerationReciprocal',design.gainRecoveryMatrix(:,1),'yawConstant',[.3;-.5],'yawSpeed',[.02;.01]);
+            basis = struct('accelerationConstant',[.25;-.1],'accelerationReciprocal',design.gainRecoveryMatrix(:,1), ...
+                'yawConstant',[.3;-.5],'yawSpeed',[.02;.01],'yawReciprocal',[.2;-.35]);
             design.gainBasis = basis;
             sigma = design.measurementErrorScale;
             correct = zeros(2,2,3);
             naive = zeros(2,2,3);
             for idx = 1:3
                 rho = design.polytope.vertices(:,idx);
-                Y = [rho(2)*basis.accelerationReciprocal, ...
-                    basis.yawConstant + rho(1)*basis.yawSpeed];
-                correct(:,:,idx) = [-sigma(1)*basis.accelerationReciprocal, -sigma(2)*Y(:,2)];
+                [Y,noise] = lateralObserverSupport.evaluateLateralGainBasis(basis,rho);
+                expected = [rho(1)*basis.accelerationConstant+basis.accelerationReciprocal, ...
+                    basis.yawConstant+rho(1)*basis.yawSpeed+rho(2)*basis.yawReciprocal];
+                testCase.verifyEqual(noise,expected,AbsTol=1e-12);
+                correct(:,:,idx) = -noise*diag(sigma);
                 naive(:,:,idx) = -Y*diag([rho(1);1].*sigma);
             end
             speed = 12.3;
@@ -613,7 +642,7 @@ classdef lateralObserverTest < matlab.unittest.TestCase
             design = testCase.CurrentDesign;
             resolved = designLateralObserverGains(design.cfg);
 
-            testCase.verifyEqual(resolved.certificateMethod, "column-affine-coupled-iss-v13");
+            testCase.verifyEqual(resolved.certificateMethod, "column-affine-coupled-iss-v14");
             testCase.verifyEqual(resolved.issGain, design.issGain, RelTol=1.0e-4);
             testCase.verifyEqual(resolved.vertexGains, design.vertexGains, AbsTol=1.0e-4);
             testCase.verifyTrue(resolved.solverSolved);

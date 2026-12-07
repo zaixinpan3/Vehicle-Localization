@@ -2,8 +2,8 @@ function design = designLateralObserverGains(cfg)
 % designLateralObserverGains Synthesize column-separated affine lateral gains.
 % Measurements are [Vx*ay; r], with known steering feedthrough subtracted.
 % Schedule P(v) independently of Y(v) = X*L(v), with a common invertible X.
-% The acceleration column is X^(-1)*G/v, jointly optimized for noise and process error.
-% The yaw column remains affine in v and is synthesized jointly with P.
+% The virtual acceleration column is affine in 1/v and the yaw column in (v,1/v).
+% The SDP determines all five column coefficients jointly with the metric.
 % Eight coupled LMIs use v*(1/v)=1 only on the physical curve, including
 % the affine noise extension at auxiliary vertices and the derivative Pdot.
 % Each LMI is 8-by-8 for the linear LPV model with process disturbances.
@@ -38,26 +38,32 @@ function design = designLateralObserverGains(cfg)
     design.model = model;
     design.polytope = polytope;
     design.certificateDomain = domain;
-    design.certificateMethod = "column-affine-coupled-iss-v13";
+    design.certificateMethod = lateralObserverSupport.certificateMethod;
     design.gainRecoveryMatrix = value(variables.X);
-    design.gainBasis = struct('accelerationReciprocal', value(variables.basis.accelerationReciprocal), ...
-        'yawConstant', value(variables.basis.yawConstant), 'yawSpeed', value(variables.basis.yawSpeed));
-    % Bound ||d_rho|| / (|vx-vs| ||x||) when both speeds lie in the domain.
-    % The spectral norm is convex in the scalar 1/(vx*vs).
-    N1=design.gainRecoveryMatrix\design.gainBasis.accelerationReciprocal;
-    reciprocal=model.A2-N1*model.C(1,:);
-    design.schedulingMismatchGain=max(arrayfun(@(v) norm(model.A1-reciprocal/v^2,2),polytope.speedRange));
+    design.gainBasis = structfun(@value, variables.basis, 'UniformOutput', false);
+    % After factoring out (vx-vs), the mismatch matrix is separately affine
+    % in 1/vx and 1/vs. Its norm is bounded by the four corner values.
+    design.schedulingMismatchGain = 0;
+    for scheduledSpeed = polytope.speedRange
+        [~, noise] = lateralObserverSupport.evaluateLateralGainBasis( ...
+            design.gainBasis, [scheduledSpeed; 1/scheduledSpeed]);
+        reciprocal = model.A2 - (design.gainRecoveryMatrix\noise(:,1))*model.C(1,:);
+        for trueSpeed = polytope.speedRange
+            mismatch = model.A1 - reciprocal/(trueSpeed*scheduledSpeed);
+            design.schedulingMismatchGain = max(design.schedulingMismatchGain, norm(mismatch,2));
+        end
+    end
     design.vertexLyapunovMatrices = zeros(2, 2, 3);
     design.vertexY = zeros(2, 2, 3);
     design.vertexGains = zeros(2, 2, 3);
     design.vertexNoiseBounds = zeros(3,1);
     for idx = 1:3
         design.vertexLyapunovMatrices(:, :, idx) = value(variables.P{idx});
-        design.vertexY(:, :, idx) = lateralObserverSupport.evaluateLateralGainBasis( ...
+        [Y, noise] = lateralObserverSupport.evaluateLateralGainBasis( ...
             design.gainBasis, polytope.vertices(:, idx));
-        design.vertexGains(:, :, idx) = design.gainRecoveryMatrix\design.vertexY(:, :, idx);
-        noise = [design.gainBasis.accelerationReciprocal, design.vertexY(:,2,idx)]*diag(sigma);
-        design.vertexNoiseBounds(idx) = norm(design.gainRecoveryMatrix\noise,2);
+        design.vertexY(:, :, idx) = Y;
+        design.vertexGains(:, :, idx) = design.gainRecoveryMatrix\Y;
+        design.vertexNoiseBounds(idx) = norm(design.gainRecoveryMatrix\(noise*diag(sigma)),2);
     end
     design.decayRate = double(cfg.synthesis.decayRate);
     design.dilationTimeScale = double(cfg.synthesis.dilationTimeScale);
@@ -113,21 +119,21 @@ function validateConfiguration(cfg)
 end
 
 function variables = synthesisVariables()
-% synthesisVariables Metric vertices, common X and affine yaw column.
+% synthesisVariables Metric vertices, common recovery matrix and five gain vectors.
     variables = struct();
     variables.P = {sdpvar(2, 2, 'symmetric'), sdpvar(2, 2, 'symmetric'), sdpvar(2, 2, 'symmetric')};
     variables.X = sdpvar(2, 2, 'full');
     % Both innovation columns are synthesized; no exact disturbance cancellation is imposed.
-    variables.basis = struct('accelerationReciprocal', sdpvar(2, 1, 'full'), ...
-        'yawConstant', sdpvar(2, 1, 'full'), 'yawSpeed', sdpvar(2, 1, 'full'));
+    variables.basis = struct('accelerationConstant', sdpvar(2, 1, 'full'), ...
+        'accelerationReciprocal', sdpvar(2, 1, 'full'), 'yawConstant', sdpvar(2, 1, 'full'), ...
+        'yawSpeed', sdpvar(2, 1, 'full'), 'yawReciprocal', sdpvar(2, 1, 'full'));
 end
 
 function [constraints, blocks] = certificateConstraints( ...
         variables, gainSquared, domain, model, sigma, cfg)
 % certificateConstraints Jointly affine expanded LMIs, four speed controls with two rates at each.
 % On the physical curve, R=X*(A-L*C) and S=X*Bd.
-% A null-space congruence recovers the original P-metric inequality. The
-% off-curve noise extension must use Gq, not v*q*Gq.
+% The physical acceleration-noise coefficient extends affinely to each joint vertex.
     margin = double(cfg.strictnessEpsilon);
     epsilon = double(cfg.dilationTimeScale);
     processScale = diag(double(cfg.processErrorScale(:)));
@@ -146,10 +152,9 @@ function [constraints, blocks] = certificateConstraints( ...
         weights = domain.metricCoordinates(:,idx);
         P = weights(1)*variables.P{1} + weights(2)*variables.P{2} + weights(3)*variables.P{3};
         rho = domain.rho(:, idx);
-        Y = lateralObserverSupport.evaluateLateralGainBasis(variables.basis, rho);
+        [Y, noise] = lateralObserverSupport.evaluateLateralGainBasis(variables.basis, rho);
         R = X*domain.vertexA(:, :, idx) - Y*model.C;
-        speedColumn = variables.basis.accelerationReciprocal;
-        S = [-sigma(1)*speedColumn, -sigma(2)*Y(:, 2)];
+        S = -noise*diag(sigma);
         % Process disturbance enters only the state dynamics without output feedthrough.
         inputBlock = [processInjection, S];
         for rateIdx = 1:domain.numRateVertices
