@@ -5,4 +5,5 @@ function [region,theta]=globalObserverHighGainRegion(cfg)
         cfg (1,1) struct=mncavFullObserverConfig()
     end
     [region,theta]=observerInternal.regionalGain(cfg,true,nargout>1);
+    region.analytical=analyticalObserverDesign(cfg);
 end

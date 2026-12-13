@@ -694,7 +694,8 @@ classdef localizationSupport
                 'VehicleLocalization:StaleLidarScore','Regenerate the LiDAR settings with overlapGradientConfig().');
             timer=tic;
             [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg);
-            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius);
+            geometry=isfield(cfg,'alignedGeometry') && cfg.alignedGeometry;
+            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius,geometry);
             packet.seconds=toc(timer);
         end
 

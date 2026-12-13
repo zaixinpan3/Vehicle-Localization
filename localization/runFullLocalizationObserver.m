@@ -33,12 +33,20 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % LiDAR remains available without velocity aiding, including at standstill.
 % The map score averages scan-under-map log scores across shared semantic classes.
 % diagnostics.lidarMatched{k}.poseAscent is the positive score gradient.
-% diagnostics.poseGram is the PSD center precision used in the sampled step.
+% MetricDiscount > 0 (1/s) enables the experimental causal information
+% metric. Its initial P is the configured fixed design. The sampled extension
+% has no ISS certificate. The default zero retains the original observer.
+% InformationWindow > 0 (s) reports transported pose information and actual
+% motion coverage on trailing windows, independently of the metric choice.
+% diagnostics.poseGram is the sampled precision (center precision by default,
+% aligned score curvature for the experimental metric).
 % diagnostics.lidarIncrement is the physical state increment attributable to
 % LiDAR at the joint solution, with one row per epoch.
     arguments
         data (1,1) struct
         cfg (1,1) struct=mncavFullObserverConfig()
+        options.MetricDiscount (1,1) double {mustBeReal,mustBeFinite,mustBeNonnegative}=0
+        options.InformationWindow (1,1) double {mustBeReal,mustBeFinite,mustBeNonnegative}=0
         options.LateralInputs (1,1) struct=struct()
     end
     localizationSupport.rejectExternalLidar(data);
@@ -48,9 +56,10 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
         lidar=overlapSource(data.lidarOverlap,data.highRate.time(:));
         lidar.name="overlapGradient";
         map=lidar.map;sources=lidar.sources;settings=lidar.config;
+        settings.alignedGeometry=options.MetricDiscount>0 || options.InformationWindow>0;
         lidar.evaluate=@(k,pose)localizationSupport.evaluateOverlapGradient(map,sources{k},pose,settings);
     end
-    estimate=observerInternal.integrate(data,cfg,options.LateralInputs,lidar);
+    estimate=observerInternal.integrate(data,cfg,options.LateralInputs,lidar,options.MetricDiscount,options.InformationWindow);
 end
 
 function o=overlapSource(o,t)

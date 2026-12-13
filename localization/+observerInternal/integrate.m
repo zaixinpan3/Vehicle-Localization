@@ -1,5 +1,9 @@
-function estimate=integrate(data,cfg,lateral,L)
+function estimate=integrate(data,cfg,lateral,L,discount,window)
 % Shared time integration for the map observer and synthetic innovation tests.
+    if nargin<5,discount=0;end
+    if nargin<6,window=0;end
+    adaptive=discount>0;
+    geometry=adaptive || window>0;
     h=data.highRate;t=h.time(:);n=numel(t);
     assert(n>=2 && all(isfinite(t)) && all(diff(t)>0), ...
         'VehicleLocalization:InvalidSyncClock','Require an increasing frame clock.');
@@ -98,8 +102,23 @@ function estimate=integrate(data,cfg,lateral,L)
         'fullPoseSupported',false(n,1),'headingStrengthAfterPosition',zeros(n,1), ...
         'headingSupported',false(n,1),'precisionMeetsFloor',false(n,1), ...
         'correctionApplied',false(n,1),'sourceValid',false(n,1));
+    if geometry
+        poseInfo=zeros(3,3,n);
+        motionRows=[velocityRows,accelerationRows,rateValid];
+        condition=nan(n,1);
+    end
     for k=1:n
         dt=0;if k>1,dt=t(k)-t(k-1);end
+        if adaptive && k>1
+            P=observerInternal.advanceMetric(P,continuous,x,motionRows(k-1,:), ...
+                poseInfo(:,:,k-1),dt,discount,cfg);
+            lidarInjection.P=P;
+            lidarInjection.metricSource="Discounted information at the preceding epoch";
+        end
+        if geometry
+            condition(k)=rcond(P);
+            poseInfo(:,:,k)=diag(double([G.valid(k),G.valid(k),heading.valid(k)*headingWeight(k)]));
+        end
         speed=h.longitudinalSpeed(k);vy=lateral.lateralVelocity(k);
         rate=x(8);
         maximumRate=max(maximumRate,abs(rate));
@@ -122,7 +141,13 @@ function estimate=integrate(data,cfg,lateral,L)
             observation(4)=upstreamRate(k);rateInnovation(k)=upstreamRate(k)-x(8);
         end
         rows=[G.valid(k),G.valid(k),angularValid(k),rateValid(k)];
-        Kg=continuous.linearOutputGain(:,rows);Cg=linearOutput(rows,:);observation=observation(rows);
+        Cg=linearOutput(rows,:);observation=observation(rows);
+        if adaptive
+            weights=[1;1;1;theta^-2];
+            Kg=T*(P\(Cg.'.*weights(rows).'));
+        else
+            Kg=continuous.linearOutputGain(:,rows);
+        end
         linearResidual=observation-Cg*x;
         packet=localizationSupport.measurements(speed,vy,h.longitudinalAcceleration(k), ...
             h.lateralAcceleration(k),velocityRows(k,:),accelerationRows(k,:),cfg);
@@ -149,6 +174,10 @@ function estimate=integrate(data,cfg,lateral,L)
             end
         end
         if L.valid(k)
+            if adaptive
+                % Use the same ideal score curvature as the information law.
+                measurement.gram=measurement.alignedCurvature;
+            end
             [lidarStep,audit,lidarLoss]=localizationSupport.computeLidarMatchedCorrection(measurement,mapPose,poseJacobian, ...
                 lidarInjection,StepSize=dt,Discretization="implicit");
             assert(audit.jumpNonexpansive,'VehicleLocalization:LidarJumpCertificateFailed', ...
@@ -183,6 +212,12 @@ function estimate=integrate(data,cfg,lateral,L)
         assert(all(isfinite(x)),'VehicleLocalization:NonfiniteObserver','Synchronous update became nonfinite.');
         correction(k,1:2)=gnssRate.';
         z(k,:)=x.';
+        if geometry && L.valid(k)
+            % Transport the frozen scan curvature to the corrected heading.
+            angle=x(7)-mapPose(3);
+            U=[cos(angle),-sin(angle),0;sin(angle),cos(angle),0;0,0,1];
+            poseInfo(:,:,k)=poseInfo(:,:,k)+U*measurement.alignedCurvature*U.';
+        end
     end
     lidarPoseSupport.sourceValid=L.valid;
     estimate=struct('time',t,'z',z(:,1:7),'pose',[z(:,[1,4]),wrap(z(:,7))], ...
@@ -253,6 +288,27 @@ function estimate=integrate(data,cfg,lateral,L)
         end
     end
     estimate.diagnostics.fixedGainMotionDecayMargin=margins;
+    if geometry
+        % Count independent receiver headings only. A recovered chord adds
+        % no independent heading measurement to the window diagnostic.
+        estimate.diagnostics.poseInformation=poseInfo;
+        if window>0
+            estimate.diagnostics.informationWindow=poseInformationWindows(t,z(:,[1,4]),poseInfo, ...
+                motionRows(:,[1,2,5]),window);
+        end
+    end
+    if adaptive
+        estimate.observer.kind="discounted-information-experimental";
+        estimate.observer.metricDiscount=discount;
+        estimate.observer.initialDesign=continuous;
+        estimate.observer=rmfield(estimate.observer,{'continuousDesign','lidarMatched'});
+        estimate.observer.lidarJumpCertificate="Frozen single-step metric only";
+        estimate.diagnostics.metricReciprocalCondition=condition;
+        estimate.diagnostics.nominalFusionLmiVerified=false;
+        estimate.diagnostics.directionalLossLmiVerified=false;
+        estimate.diagnostics.fixedGainMotionDecayMargin(:)=NaN;
+        estimate.diagnostics.scope="Experimental varying metric. The initial fixed-gain certificate does not cover subsequent steps. Pose information uses the estimated path and ideal aligned scans.";
+    end
     estimate.diagnostics.allAuxiliaryOutputsAvailable=velocityValid & accelerationValid;
     estimate.diagnostics.auxiliaryAvailabilityContractSatisfied= ...
         ~certificate.allAuxiliaryOutputsRequired || all(estimate.diagnostics.allAuxiliaryOutputsAvailable);

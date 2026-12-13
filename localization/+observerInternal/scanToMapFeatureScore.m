@@ -1,6 +1,7 @@
-function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radius)
+function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radius,geometry)
 % Prepare the scan-calibrated score and evaluate it at the crop origin.
 % The optional evaluator reuses the fixed class support and intrinsic weights.
+    if nargin<5,geometry=false;end
     base=struct('linearizationPose',origin,'gradient',zeros(3,1),'gram',zeros(3), ...
         'score',0,'similarity',0,'available',false,'minimumGramEigenvalue',NaN, ...
         'mapComponents',0,'sourceComponents',0,'sharedClasses',strings(1,0), ...
@@ -14,10 +15,17 @@ function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radiu
         base.sharedClasses=reshape(string(names),1,[]);
     end
     maps=cell(numel(names),1);scans=cell(numel(names),1);
+    field=zeros(3);curvature=zeros(3);
     for classIndex=1:numel(names)
         maps{classIndex}=classComponents(fixed,names(classIndex));
         scan=classComponents(moving,names(classIndex));
-        scan.weight=calibratedWeights(scan,rho);
+        [alpha,selfDensity]=calibratedWeights(scan,rho);
+        if geometry
+            [G,K]=alignedGeometry(scan,rho,selfDensity);
+            field=field+G/numel(names);
+            curvature=curvature+K/numel(names);
+        end
+        scan.weight=alpha;
         scans{classIndex}=scan;
     end
     evaluateFrozen=@atPose;
@@ -27,6 +35,11 @@ function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radiu
         pose=reshape(pose,3,1);
         result=base;result.linearizationPose=pose;
         R=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
+        if geometry
+            U=blkdiag(R,1);
+            result.fieldGram=U*field*U.';
+            result.alignedCurvature=U*curvature*U.';
+        end
         for k=1:numel(names)
             [score,ascent,precision,support]=directionalEvidence(maps{k},scans{k},R,pose(1:2)-origin(1:2),rho);
             channel=struct('name',names(k),'score',score,'supportFraction',support,'gradient',-ascent,'gram',precision);
@@ -48,7 +61,7 @@ function c=classComponents(cloud,name)
     c=struct('mu',cloud.mean(use,:),'cov',cloud.covariance(:,:,use),'weight',w/sum(w));
 end
 
-function alpha=calibratedWeights(scan,rho)
+function [alpha,selfDensity]=calibratedWeights(scan,rho)
     % Use physical densities: rho + selfDensity is rho times (1 + S_j).
     count=numel(scan.weight);
     selfDensity=zeros(count,1);
@@ -60,6 +73,45 @@ function alpha=calibratedWeights(scan,rho)
     end
     alpha=scan.weight.*(rho+selfDensity);
     alpha=alpha/sum(alpha);
+end
+
+function [field,curvature]=alignedGeometry(scan,rho,selfDensity)
+    % For each self pair differentiate log K with respect to the second
+    % component. Its mean and covariance both rotate. The negative Hessian
+    % of the summed linear overlap is the field Gram at alignment.
+    n=numel(scan.weight);
+    Z=rho+scan.weight.'*selfDensity;
+    field=zeros(3);support=zeros(3);
+    chunk=max(1,floor(100000/n));
+    for first=1:chunk:n
+        j=first:min(n,first+chunk-1);
+        mu=scan.mu(j,:);S=scan.cov(:,:,j);
+        [density,x,y,a,b,d,detS]=gaussianPairs(scan,mu,S);
+        xx=d./detS;xy=-b./detS;yy=a./detS;
+        % S'=[u,v;v,-u] and S''=[-2v,2u;2u,2v].
+        u=-2*reshape(S(1,2,:),1,[]);
+        v=reshape(S(1,1,:)-S(2,2,:),1,[]);
+        mx=mu(:,1).';my=mu(:,2).';
+        trace1=(xx-yy).*u+2*xy.*v;
+        yaw=-my.*x+mx.*y+.5*(u.*(x.^2-y.^2)+2*v.*x.*y-trace1);
+        dx=-my+u.*x+v.*y;dy=mx+v.*x-u.*y;
+        px=xx.*dx+xy.*dy;py=xy.*dx+yy.*dy;
+        trace2=trace1.^2+2*(u.^2+v.^2)./detS;
+        yawSecond=-mx.*x-my.*y-dx.*px-dy.*py+trace2/2 ...
+            -v.*(x.^2-y.^2-xx+yy)+2*u.*(x.*y-xy);
+        w=density.*scan.weight(j).'/Z;
+        field=field+[sum(w.*(xx-x.^2),'all'),sum(w.*(xy-x.*y),'all'),sum(w.*(px-x.*yaw),'all'); ...
+            0,sum(w.*(yy-y.^2),'all'),sum(w.*(py-y.*yaw),'all'); ...
+            0,0,-sum(w.*(yawSecond+yaw.^2),'all')];
+        grad=[sum(density.*x,1);sum(density.*y,1);sum(density.*yaw,1)];
+        support=support+(grad.*(scan.weight(j)./(rho+selfDensity(j))).')*grad.'/Z;
+    end
+    field=field+triu(field,1).';
+    [V,D]=eig(field,'vector');
+    assert(min(D)>=-1e-9*max(1,max(D)),'VehicleLocalization:InvalidFieldGram', ...
+        'The ideal field Gram lost positive semidefiniteness.');
+    field=V*diag(max(D,0))*V.';
+    curvature=field+(support+support.')/2;
 end
 
 function [score,g,H,mass]=directionalEvidence(reference,query,R,translation,rho)
