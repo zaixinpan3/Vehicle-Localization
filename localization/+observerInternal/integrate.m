@@ -1,9 +1,7 @@
-function estimate=integrate(data,cfg,lateral,L,discount,window)
+function estimate=integrate(data,cfg,lateral,L,window)
 % Shared time integration for the map observer and synthetic innovation tests.
-    if nargin<5,discount=0;end
-    if nargin<6,window=0;end
-    adaptive=discount>0;
-    geometry=adaptive || window>0;
+    if nargin<5,window=0;end
+    geometry=window>0;
     h=data.highRate;t=h.time(:);n=numel(t);
     assert(n>=2 && all(isfinite(t)) && all(diff(t)>0), ...
         'VehicleLocalization:InvalidSyncClock','Require an increasing frame clock.');
@@ -49,6 +47,7 @@ function estimate=integrate(data,cfg,lateral,L,discount,window)
     overlapDiagnostics=struct('evaluated',false(n,1),'available',false(n,1),'similarity',nan(n,1),'score',nan(n,1), ...
         'minimumGramEigenvalue',nan(n,1),'seconds',nan(n,1),'gradient',nan(n,3), ...
         'channels',{cell(n,1)});
+    overlapDiagnostics.annealing=cell(n,1);
     alignment=struct('bodyOffset',[0;0],'bodyCovariance',zeros(2),'headingStdRad',0);
     if isfield(cfg.gnss,'outputPoint'),alignment=cfg.gnss.outputPoint;end
     recoveredHeading=nan(n,1);
@@ -105,18 +104,10 @@ function estimate=integrate(data,cfg,lateral,L,discount,window)
     if geometry
         poseInfo=zeros(3,3,n);
         motionRows=[velocityRows,accelerationRows,rateValid];
-        condition=nan(n,1);
     end
     for k=1:n
         dt=0;if k>1,dt=t(k)-t(k-1);end
-        if adaptive && k>1
-            P=observerInternal.advanceMetric(P,continuous,x,motionRows(k-1,:), ...
-                poseInfo(:,:,k-1),dt,discount,cfg);
-            lidarInjection.P=P;
-            lidarInjection.metricSource="Discounted information at the preceding epoch";
-        end
         if geometry
-            condition(k)=rcond(P);
             poseInfo(:,:,k)=diag(double([G.valid(k),G.valid(k),heading.valid(k)*headingWeight(k)]));
         end
         speed=h.longitudinalSpeed(k);vy=lateral.lateralVelocity(k);
@@ -142,12 +133,7 @@ function estimate=integrate(data,cfg,lateral,L,discount,window)
         end
         rows=[G.valid(k),G.valid(k),angularValid(k),rateValid(k)];
         Cg=linearOutput(rows,:);observation=observation(rows);
-        if adaptive
-            weights=[1;1;1;theta^-2];
-            Kg=T*(P\(Cg.'.*weights(rows).'));
-        else
-            Kg=continuous.linearOutputGain(:,rows);
-        end
+        Kg=continuous.linearOutputGain(:,rows);
         linearResidual=observation-Cg*x;
         packet=localizationSupport.measurements(speed,vy,h.longitudinalAcceleration(k), ...
             h.lateralAcceleration(k),velocityRows(k,:),accelerationRows(k,:),cfg);
@@ -160,9 +146,23 @@ function estimate=integrate(data,cfg,lateral,L,discount,window)
         if L.valid(k)
             anchor=(eye(stateCount)+dt*B)\(dt*b);
             mapPose=poseJacobian*(x+T*anchor);
-            measurement=L.evaluate(k,mapPose);
+            if L.name=="overlapGradient"
+                timer=tic;
+                [measurement,native,heat]=L.evaluate(k,mapPose);
+                if dt>0 && ~isempty(measurement.sharedClasses)
+                    % Eliminate the motion and GNSS rows once for all scales.
+                    response=(eye(stateCount)+dt*B)\(dt*(P\poseJacobian.'));
+                    [measurement,anchor,trace]=observerInternal.annealQuery( ...
+                        measurement,native,heat,anchor,poseJacobian*T*response,poseJacobian*T);
+                    mapPose=measurement.linearizationPose;
+                    overlapDiagnostics.annealing{k}=trace;
+                end
+                measurement.seconds=toc(timer);
+            else
+                measurement=L.evaluate(k,mapPose);
+            end
             assert(~isfield(measurement,'pose') && (isfield(measurement,'gradient') || isfield(measurement,'residual')), ...
-                'VehicleLocalization:ExternalLidarPose','LiDAR feedback must be evaluated at the prediction.');
+                'VehicleLocalization:ExternalLidarPose','LiDAR feedback must be evaluated at the query pose.');
             if isfield(measurement,'similarity') && isfield(measurement,'channels')
                 overlapDiagnostics.evaluated(k)=true;overlapDiagnostics.available(k)=measurement.available;
                 overlapDiagnostics.similarity(k)=measurement.similarity;overlapDiagnostics.seconds(k)=measurement.seconds;
@@ -174,10 +174,6 @@ function estimate=integrate(data,cfg,lateral,L,discount,window)
             end
         end
         if L.valid(k)
-            if adaptive
-                % Use the same ideal score curvature as the information law.
-                measurement.gram=measurement.alignedCurvature;
-            end
             [lidarStep,audit,lidarLoss]=localizationSupport.computeLidarMatchedCorrection(measurement,mapPose,poseJacobian, ...
                 lidarInjection,StepSize=dt,Discretization="implicit");
             assert(audit.jumpNonexpansive,'VehicleLocalization:LidarJumpCertificateFailed', ...
@@ -192,7 +188,7 @@ function estimate=integrate(data,cfg,lateral,L,discount,window)
             lidarPoseSupport.correctionApplied(k)=support.rank>0 && dt>0;
             lidarStrength(k)=audit.gram.minimumEigenvalue;
         end
-        % The map model is centered at the onboard increment. Its affine
+        % The native map model is centered at the selected query. Its affine
         % intercept contributes lidarLoss*anchor to the joint equation.
         % Apply the frozen LiDAR resolvent using its thin SVD.
         lidarTransition=eye(stateCount)-lidarLoss;
@@ -292,22 +288,8 @@ function estimate=integrate(data,cfg,lateral,L,discount,window)
         % Count independent receiver headings only. A recovered chord adds
         % no independent heading measurement to the window diagnostic.
         estimate.diagnostics.poseInformation=poseInfo;
-        if window>0
-            estimate.diagnostics.informationWindow=poseInformationWindows(t,z(:,[1,4]),poseInfo, ...
-                motionRows(:,[1,2,5]),window);
-        end
-    end
-    if adaptive
-        estimate.observer.kind="discounted-information-experimental";
-        estimate.observer.metricDiscount=discount;
-        estimate.observer.initialDesign=continuous;
-        estimate.observer=rmfield(estimate.observer,{'continuousDesign','lidarMatched'});
-        estimate.observer.lidarJumpCertificate="Frozen single-step metric only";
-        estimate.diagnostics.metricReciprocalCondition=condition;
-        estimate.diagnostics.nominalFusionLmiVerified=false;
-        estimate.diagnostics.directionalLossLmiVerified=false;
-        estimate.diagnostics.fixedGainMotionDecayMargin(:)=NaN;
-        estimate.diagnostics.scope="Experimental varying metric. The initial fixed-gain certificate does not cover subsequent steps. Pose information uses the estimated path and ideal aligned scans.";
+        estimate.diagnostics.informationWindow=poseInformationWindows(t,z(:,[1,4]),poseInfo, ...
+            motionRows(:,[1,2,5]),window);
     end
     estimate.diagnostics.allAuxiliaryOutputsAvailable=velocityValid & accelerationValid;
     estimate.diagnostics.auxiliaryAvailabilityContractSatisfied= ...

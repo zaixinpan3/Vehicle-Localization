@@ -595,23 +595,23 @@ classdef localizationSupport
                 'Choose residual or gradient input.');
             if gradientMode
                 assert(~isfield(measurement,'pose'),'VehicleLocalization:AmbiguousLidarMeasurement', ...
-                    'Evaluate a gradient at the prediction without supplying an external pose.');
+                    'Evaluate a gradient at the query without supplying an external pose.');
                 assert(isfield(measurement,'linearizationPose') && ...
                     isequal(measurement.linearizationPose(:),pose), ...
-                    'VehicleLocalization:StaleLidarLinearization','Evaluate the cost gradient at the supplied predicted pose.');
+                    'VehicleLocalization:StaleLidarLinearization','Evaluate the cost gradient at the supplied query pose.');
                 gradient=measurement.gradient(:);
                 representation="predictedPoseGradient";
                 assert(numel(gradient)==3 && isreal(gradient) && all(isfinite(gradient)), ...
                     'VehicleLocalization:InvalidLidarGradient','The pose gradient must contain three finite values.');
                 assert(isfield(measurement,'gram'),'VehicleLocalization:MissingLidarGram', ...
-                    'The LiDAR feedback requires the nominal Gram at the predicted pose.');
+                    'The LiDAR feedback requires the nominal Gram at the query pose.');
                 matrix=measurement.gram;
             elseif residualMode
                 assert(~isfield(measurement,'pose') && ~isfield(measurement,'gram'), ...
                     'VehicleLocalization:AmbiguousLidarMeasurement','Supply residual weights and Jacobian without a pose or separate Gram.');
                 assert(isfield(measurement,'linearizationPose') && ...
                     isequal(measurement.linearizationPose(:),pose), ...
-                    'VehicleLocalization:StaleLidarLinearization','Evaluate scan residuals at the supplied predicted pose.');
+                    'VehicleLocalization:StaleLidarLinearization','Evaluate scan residuals at the supplied query pose.');
                 r=measurement.residual(:);J=measurement.jacobian;W=measurement.weights;
                 assert(isreal(r) && all(isfinite(r)) && isequal(size(J),[numel(r),3]) && ...
                     isreal(J) && all(isfinite(J),'all') && isreal(W) && all(isfinite(W),'all'), ...
@@ -681,9 +681,10 @@ classdef localizationSupport
                 'scope',"Fixed-metric locally affine LiDAR channel only; no full-system or outage ISS claim");
         end
 
-        function [packet,evaluateFrozen]=evaluateOverlapGradient(map,scan,pose,cfg)
+        function [packet,evaluateFrozen,heat]=evaluateOverlapGradient(map,scan,pose,cfg)
         % Pose gradient of the negative score. evaluateFrozen uses the same crop,
         % view-conditioned map, scan weights and moments for additional poses.
+        % heat provides the semantic seed, widths and fixed-crop scale evaluator.
             arguments
                 map (1,1) struct
                 scan (1,1) struct
@@ -696,6 +697,9 @@ classdef localizationSupport
             [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg);
             geometry=isfield(cfg,'alignedGeometry') && cfg.alignedGeometry;
             [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius,geometry);
+            if nargout>2
+                heat=observerInternal.gaussianScaleSpace(fixed,moving,pose,cfg.localMapRadius);
+            end
             packet.seconds=toc(timer);
         end
 

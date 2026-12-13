@@ -1,7 +1,8 @@
-function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radius,geometry)
-% Prepare the scan-calibrated score and evaluate it at the crop origin.
+function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radius,geometry,query)
+% Evaluate the calibrated score with a fixed crop and a moving query.
 % The optional evaluator reuses the fixed class support and intrinsic weights.
     if nargin<5,geometry=false;end
+    if nargin<6,query=origin;end
     base=struct('linearizationPose',origin,'gradient',zeros(3,1),'gram',zeros(3), ...
         'score',0,'similarity',0,'available',false,'minimumGramEigenvalue',NaN, ...
         'mapComponents',0,'sourceComponents',0,'sharedClasses',strings(1,0), ...
@@ -29,7 +30,7 @@ function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radiu
         scans{classIndex}=scan;
     end
     evaluateFrozen=@atPose;
-    packet=atPose(origin);
+    packet=atPose(query);
 
     function result=atPose(pose)
         pose=reshape(pose,3,1);

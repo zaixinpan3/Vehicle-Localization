@@ -93,33 +93,31 @@ classdef observerGeometryTest < matlab.unittest.TestCase
             tc.verifyGreaterThan(min(eig(p.alignedCurvature-p.fieldGram)),-1e-10);
             tc.verifyGreaterThan(min(eig(2*p.fieldGram-p.alignedCurvature)),-1e-10);
         end
-        function centerRotationAndMetricRemainVisible(tc)
+        function centerRotationIsVisibleInInformationWindow(tc)
             [data,lat,cfg]=motionless();
-            estimate=runFullLocalizationObserver(data,cfg,LateralInputs=lat,MetricDiscount=.4,InformationWindow=.2);
+            estimate=runFullLocalizationObserver(data,cfg,LateralInputs=lat,InformationWindow=.2);
             d=estimate.diagnostics;
             tc.verifyGreaterThan(d.poseInformation(3,3,1),0);
             tc.verifyTrue(all(isfinite(estimate.internalState),'all'));
-            tc.verifyFalse(d.nominalFusionLmiVerified || d.sampledSystemCertified);
-            tc.verifyGreaterThan(min(d.metricReciprocalCondition),0);
-            tc.verifyGreaterThan(norm(diff(d.metricReciprocalCondition)),0);
+            tc.verifyTrue(d.nominalFusionLmiVerified);
+            tc.verifyFalse(d.sampledSystemCertified);
             tc.verifyEqual(d.informationWindow.bodyCoverageSeconds(end,:),[.2,.2,.2],AbsTol=1e-14);
             tc.verifyEqual(d.lidarValid,data.lidarOverlap.valid);
         end
-        function headingAfterBlindIntervalUsesPreviousInformation(tc)
+        function headingAfterBlindIntervalUsesCommonMetric(tc)
             [data,lat,cfg]=motionless();
             data=rmfield(data,'lidarOverlap');
-            t=lat.time;dt=t(2)-t(1);discount=.4;
+            t=lat.time;dt=t(2)-t(1);
             data.highRate.bodyVelocityValid=false(size(t));
             data.highRate.bodyAccelerationValid=false(size(t));
             lat.yawRateValid=false(size(t));
             data.gnssHeading=struct('time',t,'heading',.03*ones(size(t)),'valid',t>0,'delay',0);
-            estimate=runFullLocalizationObserver(data,cfg,LateralInputs=lat,MetricDiscount=discount);
+            estimate=runFullLocalizationObserver(data,cfg,LateralInputs=lat);
             % Exact physical angular flow on the first unobserved interval.
             theta=cfg.invariantObserver.theta;
             T=diag([theta,theta^2]);
             G=theta*(T\cfg.invariantDesign.P(7:8,7:8)/T);
-            E=exp(-discount*dt)*[1,-dt;0,1];
-            gain=(E.'*G*E)\[1;0];
+            gain=G\[1;0];
             expected=(eye(2)+dt*(gain*[1,0]-[0,1;0,0]))\(dt*gain*.03);
             tc.verifyEqual(estimate.internalState(2,7:8).',expected,AbsTol=1e-12);
             tc.verifyGreaterThan(norm(expected),0);
