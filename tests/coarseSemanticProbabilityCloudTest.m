@@ -104,7 +104,7 @@ classdef coarseSemanticProbabilityCloudTest < matlab.unittest.TestCase
             testCase.assumeTrue(strlength(testCase.DataRoot) > 0, ...
                 "Set VEHICLE_LOCALIZATION_DATA_ROOT to run data regression.");
             testCase.assumeTrue(isfile(fullfile(testCase.DataRoot, ...
-                "raw", "MissisipiPointClouds.mat")), ...
+                "processed", "MissisipiPointClouds.mat")), ...
                 "Mississippi point-cloud data are unavailable.");
         end
     end
@@ -144,7 +144,7 @@ classdef coarseSemanticProbabilityCloudTest < matlab.unittest.TestCase
         function metrics = compareFrames(dataRoot, frameIndices)
         % compareFrames: Aggregate source-grid and final-NDT support metrics
         % against the unchanged full perception result.
-            matPath = fullfile(dataRoot, "raw", "MissisipiPointClouds.mat");
+            matPath = fullfile(dataRoot, "processed", "MissisipiPointClouds.mat");
             cfg = perceptionConfig();
             % Preserve the historical proposal-recall contract here. The new
             % precision-first operating policy is checked separately by

@@ -11,7 +11,7 @@ classdef currentPerceptionReferenceTest < matlab.unittest.TestCase
     methods (Test)
         function preservesEveryRecordedPointDecision(testCase,frameCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw',frameCase.dataset+'PointClouds.mat');
+            file=fullfile(root,'data','processed',frameCase.dataset+'PointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,frameCase.frameIndex);
             cfg=perceptionConfig(frameCase.dataset,"offline");

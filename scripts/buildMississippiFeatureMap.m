@@ -1,7 +1,7 @@
 % buildMississippiFeatureMap: Build the sliding-window semantic
 % temporal-stability probability-cloud map of the Mississippi route from the
 % extracted point-cloud frames and the matched GNSS/INS poses. Point dataRoot
-% at the folder that holds raw/MissisipiPointClouds.mat and the raw/Missisipi
+% at the folder that holds processed/MissisipiPointClouds.mat and the processed/Missisipi
 % GNSS extracts (see scripts/extractGnssFromBag.py); the pose match table is
 % built from INSPVA with prepareInspvaMappingPoses.py when absent.
 %

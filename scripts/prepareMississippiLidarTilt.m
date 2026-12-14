@@ -5,8 +5,8 @@ function tilt=prepareMississippiLidarTilt(queryRosTime,sensorFolder,options)
 % is backfilled into earlier scans. Reference pose files are never opened.
     arguments
         queryRosTime (:,1) double
-        sensorFolder (1,1) string="output/mncav_wheel_only_20260916/sensors"
-        options.ImuFile (1,1) string="output/mississippi_lidar_imu/front_imu.csv"
+        sensorFolder (1,1) string="data/processed/Missisipi/sensors"
+        options.ImuFile (1,1) string="data/processed/Missisipi/lidar_imu/front_imu.csv"
         options.Configuration (1,1) struct=lidarImuTiltConfig()
     end
     cfg=options.Configuration;n=numel(queryRosTime);

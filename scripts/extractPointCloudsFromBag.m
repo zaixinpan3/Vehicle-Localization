@@ -17,7 +17,7 @@ if ~exist("bagPath", "var") || strlength(string(bagPath)) == 0
     bagPath = fullfile("data", "raw", "Missisipi", "raw_data_2024-06-07-12-09-31_0.bag");
 end
 if ~exist("outputMatPath", "var") || strlength(string(outputMatPath)) == 0
-    outputMatPath = fullfile("data", "raw", "MissisipiPointClouds.mat");
+    outputMatPath = fullfile("data", "processed", "MissisipiPointClouds.mat");
 end
 if ~exist("topicName", "var")
     topicName = "";
@@ -169,6 +169,10 @@ for startIdx = 1:chunkSize:numToProcess
     fprintf("Processed %d/%d frames (%.1f%%)\n", endIdx, numToProcess, 100.0 * endIdx / numToProcess);
 end
 
+outputDir = fileparts(outputMatPath);
+if strlength(outputDir) > 0 && ~isfolder(outputDir)
+    mkdir(outputDir);
+end
 save(outputMatPath, "pointClouds", "-v7.3");
 fprintf("Done. Saved %d frames to %s\n", numToProcess, outputMatPath);
 % Core Logic Functions

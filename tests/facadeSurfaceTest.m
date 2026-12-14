@@ -57,7 +57,7 @@ classdef facadeSurfaceTest < matlab.unittest.TestCase
         end
         function onlineMomentsUseMeasuredPanelReturns(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data/raw/downTownPointClouds.mat');
+            file=fullfile(root,'data/processed/downTownPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,200);cfg=perceptionConfig('Downtown');
             cfg.featureNames="facade";cfg.coarseProbabilityCloud.storeDiagnostics=true;
@@ -71,7 +71,7 @@ classdef facadeSurfaceTest < matlab.unittest.TestCase
         end
         function mappingEntryHonorsTheFacadeProfile(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data/raw/downTownPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data/processed/downTownPointClouds.mat');testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,200);
             folder=testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture());
             cfg=mappingScene(folder.Folder,frame);

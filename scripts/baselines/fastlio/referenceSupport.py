@@ -21,13 +21,13 @@ def table(path):
 def reference(drive, temporary):
     folder = Path(temporary) / f"drive{drive}"
     if drive == 1:
-        gnss = ROOT / "data/raw/Missisipi/gnss"
+        gnss = ROOT / "data/processed/Missisipi/gnss"
         stem = "raw_data_2024-06-07-12-09-31_0"
         pvaPath = gnss / (stem + "_inspva.csv")
         pva = table(pvaPath)
-        poses = table(ROOT / "output/receiver_reference/corrected_poses.csv")
+        poses = table(ROOT / "data/processed/Missisipi/receiver_reference/corrected_poses.csv")
         native = table(
-            ROOT / "output/receiver_reference/corrected_native_reference.csv"
+            ROOT / "data/processed/Missisipi/receiver_reference/corrected_native_reference.csv"
         )
         times = native["time"]
         xyz = np.column_stack([native[k] for k in ["x", "y", "z"]])

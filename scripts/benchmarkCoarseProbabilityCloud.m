@@ -9,7 +9,7 @@ function results = benchmarkCoarseProbabilityCloud(dataRoot, frameIndices)
     coarseBytes=coarseSeconds; fineBytes=coarseSeconds; components=coarseSeconds;
     cfg=perceptionConfig(); fineCfg=perceptionConfig("Mississippi","offline");
     for k=1:numel(frameIndices)
-        frame=loadPointCloudFrame(fullfile(dataRoot,'raw','MissisipiPointClouds.mat'),frameIndices(k));
+        frame=loadPointCloudFrame(fullfile(dataRoot,'processed','MissisipiPointClouds.mat'),frameIndices(k));
         coarse=perceiveFrame(frame,cfg); fine=perceiveFrame(frame,fineCfg); %#ok<NASGU>
         coarseSeconds(k)=timeit(@() perceiveFrame(frame,cfg));
         fineSeconds(k)=timeit(@() perceiveFrame(frame,fineCfg));

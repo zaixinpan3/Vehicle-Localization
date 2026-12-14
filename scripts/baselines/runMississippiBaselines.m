@@ -2,7 +2,7 @@ function runMississippiBaselines(outputFolder,options)
 % Fresh-gain, paired Mississippi comparison using current production observer.
 % Arrays are temporary; only aggregate metrics, figures and provenance remain.
     arguments
-        outputFolder string="output/mississippi_baselines_20261030"
+        outputFolder string
         options.Drive double=1
         options.PrepareOnly logical=false
         options.TemporaryFolder string="/tmp/pdvl_mississippi_baselines"
@@ -79,9 +79,9 @@ function [data,lateral,reference,meta]=inputs(drive,tmp,ld,lc,cfg)
     if drive==1
         [status,headingJson]=system('uv run --offline --quiet --with numpy --with rosbags --with pyproj python scripts/readMncavGnssHeading.py');
         assert(status==0,'VehicleLocalization:MissingGnssHeading','Cannot read HEADING2: %s',headingJson);
-        [p,meta]=prepareMncavMotionInputs("output/mncav_wheel_only_20260916/sensors");h=p.highRate;l=runLateralVelocityObserver(h,ld,lc);
+        [p,meta]=prepareMncavMotionInputs("data/processed/Missisipi/sensors");h=p.highRate;l=runLateralVelocityObserver(h,ld,lc);
         motion=struct('time',h.time,'longitudinalSpeed',h.longitudinalSpeed,'lateralVelocity',l.lateralVelocity,'yawRate',h.yawRate,'clockModelId',p.clockModelId,'velocityValid',l.velocityValid);
-        cache=prepareMississippiLocalizationClouds(MotionInputs=motion);g=readtable('output/receiver_synchronized_inputs/bestpos.csv');native=readtable('output/receiver_reference/corrected_native_reference.csv');
+        cache=prepareMississippiLocalizationClouds(MotionInputs=motion);g=readtable('data/processed/Missisipi/receiver_synchronized_inputs/bestpos.csv');native=readtable('data/processed/Missisipi/receiver_reference/corrected_native_reference.csv');
         ref=interp1(native.time,[native.x,native.y,native.psi],cache.calls.timeSeconds,'linear');
     else
         folder=fullfile(tmp,'drive2');frameTable=readtable(fullfile(folder,'frames.csv'));poses=readFramePoseTable(fullfile(folder,'poses.csv'),1:height(frameTable));t=poses.receiver_time_sec;

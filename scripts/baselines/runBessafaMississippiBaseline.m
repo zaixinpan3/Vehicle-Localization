@@ -5,7 +5,7 @@ function runBessafaMississippiBaseline(folder,tmp)
 % The source's zero tangential-acceleration output is retained. Its constant
 % speed/steering assumptions are not asserted for the real trajectories.
     arguments
-        folder string="output/mississippi_baselines_20261030"
+        folder string
         tmp string="/tmp/pdvl_mississippi_baselines"
     end
     root=setupVehicleLocalization();maxNumCompThreads(2);ext=fullfile(fileparts(root),'RobustVehicleLocalization','external');addpath(genpath(fullfile(ext,'YALMIP')));addpath(genpath(fullfile(ext,'sedumi')));

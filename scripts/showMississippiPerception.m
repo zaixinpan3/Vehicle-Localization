@@ -24,7 +24,7 @@ function result = showMississippiPerception(frameIndex, matPath, mode, cfg)
     addpath(projectRoot);
     setupVehicleLocalization();
     if strlength(matPath) == 0
-        matPath = fullfile(projectRoot, "data", "raw", "MissisipiPointClouds.mat");
+        matPath = fullfile(projectRoot, "data", "processed", "MissisipiPointClouds.mat");
     end
     [frame, numFrames] = loadPointCloudFrame(matPath, frameIndex);
     [~,datasetName]=fileparts(matPath);

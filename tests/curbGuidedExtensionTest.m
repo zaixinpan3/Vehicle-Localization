@@ -8,7 +8,7 @@ classdef curbGuidedExtensionTest < matlab.unittest.TestCase
     methods (Test)
         function followsLocalStepBesideTallerTerrain(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,1137);cfg=perceptionConfig("Mississippi","offline");
             actual=perceiveFrame(frame,cfg);
@@ -33,7 +33,7 @@ classdef curbGuidedExtensionTest < matlab.unittest.TestCase
         end
         function followsReportedCurvedContinuation(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,214);cfg=perceptionConfig("Mississippi","offline");
             beforeCfg=cfg;beforeCfg.fine.curbContinuationLengthMeters=0;
@@ -61,7 +61,7 @@ classdef curbGuidedExtensionTest < matlab.unittest.TestCase
         end
         function rejectsReversedFalseBoundaryWithoutLosingTrueCurb(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,963);cfg=perceptionConfig("Mississippi","offline");
             cfg.fine.curbMaximumEndpointNormalAngleDegrees=90;
@@ -92,7 +92,7 @@ classdef curbGuidedExtensionTest < matlab.unittest.TestCase
         end
         function extendsBothReportedSidesWithoutReplacingAcceptedPoints(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,538);cfg=perceptionConfig("Mississippi","offline");
             beforeCfg=cfg;beforeCfg.fine.curbContinuationLengthMeters=0;

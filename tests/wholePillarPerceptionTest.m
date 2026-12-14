@@ -146,7 +146,7 @@ classdef wholePillarPerceptionTest < matlab.unittest.TestCase
             testCase.verifyFalse(any(result.poleCellMask,'all'));
         end
         function reportedMissedPoleEntersDefaultFineDetection(testCase)
-            file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,260);
             cfg=perceptionConfig("Mississippi","offline");

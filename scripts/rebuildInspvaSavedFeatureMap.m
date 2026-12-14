@@ -2,13 +2,13 @@ function report = rebuildInspvaSavedFeatureMap(outputFolder,options)
 % rebuildInspvaSavedFeatureMap Rebuild the map from unchanged local features.
 % Cached local features are reprojected with the receiver reference poses at
 % LiDAR times. By default the poses are the corrected receiver reference
-% (output/receiver_reference/corrected_poses.csv, scripts/buildReceiverReference.py)
+% (data/processed/Missisipi/receiver_reference/corrected_poses.csv, scripts/buildReceiverReference.py)
 % and the map is written next to it; that map is the code default
 % (featureMapBuildConfig). Perception is not rerun.
     arguments
-        outputFolder (1,1) string="output/receiver_reference/map"
-        options.ObservationFile (1,1) string="output/mississippi_mapping_synchronized/feature_observations.mat"
-        options.PoseFile (1,1) string="output/receiver_reference/corrected_poses.csv"
+        outputFolder (1,1) string="data/processed/Missisipi/receiver_reference/map"
+        options.ObservationFile (1,1) string="data/processed/Missisipi/feature_observations.mat"
+        options.PoseFile (1,1) string="data/processed/Missisipi/receiver_reference/corrected_poses.csv"
         options.FrameCalibration (1,1) struct=struct()
     end
     setupVehicleLocalization();
@@ -17,7 +17,7 @@ function report = rebuildInspvaSavedFeatureMap(outputFolder,options)
     poses=readFramePoseTable(options.PoseFile,cfg.frameIndices);
     assert(all(poses.pose_source=="INSPVA"),'Expected INSPVA-only mapping poses.');
     root=fileparts(fileparts(mfilename('fullpath')));
-    clock=loadReceiverClock(fullfile(root,'data','raw','Missisipi','gnss', ...
+    clock=loadReceiverClock(fullfile(root,'data','processed','Missisipi','gnss', ...
         'raw_data_2024-06-07-12-09-31_0_inspva.csv'));
     assert(ismember('clock_model_id',poses.Properties.VariableNames) && ...
         all(string(poses.clock_model_id)==string(clock.modelId)), ...

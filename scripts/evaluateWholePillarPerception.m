@@ -4,7 +4,10 @@ function report=evaluateWholePillarPerception(snapshotFolder)
 % Agreement measures the old detector, not ground-truth accuracy. Timings are
 % warmed perception only; loading, graphics, mapping and registration excluded.
     root=fileparts(fileparts(mfilename('fullpath')));
-    if nargin<1, snapshotFolder=fullfile(root,'output','pillar_only_20260908'); end
+    exportResults = nargin >= 1 && strlength(string(snapshotFolder)) > 0;
+    if ~exportResults
+        snapshotFolder=fullfile(root,'data','processed','perception_reference');
+    end
     files=[dir(fullfile(snapshotFolder,'mississippi_*.mat'));dir(fullfile(snapshotFolder,'downtown_*.mat'))];
     assert(~isempty(files),'No frozen baseline frames found.');
     featureRows={}; candidateRows={}; timingRows={};
@@ -38,10 +41,12 @@ function report=evaluateWholePillarPerception(snapshotFolder)
     report.matlabVersion=string(version);
     report.baselineRevision="9dcd1aeab1a029ce374a27be6d5db37fb8acf066";
     report.scope="Frozen-detector agreement; warm loaded-frame perception; current default fine pole recovery enabled.";
-    writetable(report.fine,fullfile(snapshotFolder,'fine_fidelity.csv'));
-    writetable(report.coarse,fullfile(snapshotFolder,'coarse_fidelity.csv'));
-    writetable(report.timing,fullfile(snapshotFolder,'timing.csv'));
-    save(fullfile(snapshotFolder,'evaluation.mat'),'report');
+    if exportResults
+        writetable(report.fine,fullfile(snapshotFolder,'fine_fidelity.csv'));
+        writetable(report.coarse,fullfile(snapshotFolder,'coarse_fidelity.csv'));
+        writetable(report.timing,fullfile(snapshotFolder,'timing.csv'));
+        save(fullfile(snapshotFolder,'evaluation.mat'),'report');
+    end
     disp(report.scope);
     fprintf('Fine changed points: added=%d, removed=%d\n',sum(report.fine.added),sum(report.fine.removed));
 end

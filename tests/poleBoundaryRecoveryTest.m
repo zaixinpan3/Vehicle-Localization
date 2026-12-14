@@ -71,7 +71,7 @@ end
 
 function [frame,cfg]=recordedScene(testCase,index)
     root=fileparts(fileparts(mfilename('fullpath')));
-    file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+    file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
     testCase.assumeTrue(isfile(file),'Recorded source data are required.');
     frame=loadPointCloudFrame(file,index);cfg=perceptionConfig("Mississippi","offline");
 end

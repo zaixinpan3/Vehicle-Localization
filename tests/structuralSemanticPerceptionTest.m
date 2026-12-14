@@ -90,7 +90,7 @@ classdef structuralSemanticPerceptionTest < matlab.unittest.TestCase
             testCase.verifyFalse(any(accepted));
         end
         function recordedSignsMatchReferenceAndAllFinePointsHaveCandidates(testCase,dataset,frameIndex)
-            file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','raw',dataset+'PointClouds.mat');
+            file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','processed',dataset+'PointClouds.mat');
             testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,frameIndex);
             cfg=perceptionConfig(dataset,"offline");
@@ -113,7 +113,7 @@ classdef structuralSemanticPerceptionTest < matlab.unittest.TestCase
         end
         function nativeAndMatlabDowntownOutputsAgree(testCase)
             testCase.assumeTrue(perceptionNativeAvailable);
-            file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','raw','downTownPointClouds.mat');
+            file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','processed','downTownPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,200);
             cfg=perceptionConfig("Downtown","offline"); cfg.executionBackend="matlab";
@@ -124,7 +124,7 @@ classdef structuralSemanticPerceptionTest < matlab.unittest.TestCase
             testCase.verifyEqual(actual.probabilityCloud.components.meanXYZ,reference.probabilityCloud.components.meanXYZ,'AbsTol',1e-12);
         end
         function mappingEntryUsesTheRequestedFeatureNames(testCase)
-            file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','raw','downTownPointClouds.mat');
+            file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','processed','downTownPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             folder=testCase.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture());
             cfg=writeMappingFixture(folder.Folder,file);

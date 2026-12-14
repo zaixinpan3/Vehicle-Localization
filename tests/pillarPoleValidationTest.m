@@ -109,7 +109,7 @@ classdef pillarPoleValidationTest < matlab.unittest.TestCase
         function recordedCoarseBackendsKeepTheSameCandidates(t)
             t.assumeTrue(perceptionNativeAvailable);
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');t.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');t.assumeTrue(isfile(file));
             for index=[111 301 900]
                 frame=loadPointCloudFrame(file,index);cfg=perceptionConfig();
                 cfg.executionBackend="matlab";a=perceiveFrame(frame,cfg);

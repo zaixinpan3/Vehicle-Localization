@@ -11,8 +11,14 @@ function report=runDowntownReferenceExperiment(datasetRoot,outputRoot,options)
     setupVehicleLocalization();maxNumCompThreads(2);
     protocol=downtownReferenceReplayConfig();
     expectedTheta=[];
-    if outputRoot=="",outputRoot=fullfile('output',protocol.mapPerceptionVersion);end
-    if ~isfolder(outputRoot),mkdir(outputRoot);end
+    if outputRoot == ""
+        % The map builder and replay exchange files for the duration of this run.
+        outputRoot = string(tempname);
+        mkdir(outputRoot);
+        removeScratch = onCleanup(@() rmdir(outputRoot,'s'));
+    elseif ~isfolder(outputRoot)
+        mkdir(outputRoot);
+    end
     cfg=lateralObserverConfig();timer=tic;lateralDesign=designLateralObserverGains(cfg);synthesisSeconds=toc(timer);
     save(fullfile(outputRoot,'lateral_design.mat'),'lateralDesign','cfg','synthesisSeconds','-v7.3');
     folders=dir(fullfile(datasetRoot,'raw_data*'));records=cell(0,1);

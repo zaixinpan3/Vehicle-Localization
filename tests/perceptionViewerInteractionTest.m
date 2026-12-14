@@ -9,7 +9,7 @@ classdef perceptionViewerInteractionTest < matlab.unittest.TestCase
     end
     methods (Test)
         function previewKeepsPointRotationTargetDiscoverable(testCase)
-            file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             preview=showMississippiPerception(91,file);
             cleanup=onCleanup(@() close(preview.figure));

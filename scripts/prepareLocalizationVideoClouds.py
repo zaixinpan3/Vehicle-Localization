@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read only required HDF5 coordinates from the existing MATLAB point cache.
 
-uv run --offline --with numpy --with scipy --with h5py python scripts/prepareLocalizationVideoClouds.py
+uv run --offline --with numpy --with scipy --with h5py python scripts/prepareLocalizationVideoClouds.py --output VIDEO_DIR
 No perception or localization algorithm is re-run. Gray context is thinned;
 all saved semantic points are retained before display clipping.
 """
@@ -20,19 +20,20 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,default=ROOT/'output/localization_video_20260917')
+    parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--reuse-from',type=Path,help='Reuse an unchanged perception display cache after checking frame clocks and counts.')
     args=parser.parse_args();out=args.output;out.mkdir(parents=True,exist_ok=True)
     if args.reuse_from:
         reuse_cache(out,args.reuse_from);return
-    poses=np.genfromtxt(ROOT/'data/raw/Missisipi/gnss/raw_data_2024-06-07-12-09-31_0_front_lidar_inspva_pose_1_1170.csv',
+    poses=np.genfromtxt(ROOT/'data/processed/Missisipi/gnss/raw_data_2024-06-07-12-09-31_0_front_lidar_inspva_pose_1_1170.csv',
                         delimiter=',',names=True,dtype=None,encoding='utf-8')
     frames=np.genfromtxt(out/'frames.csv',delimiter=',',names=True)
     indices=frames['frame'].astype(int)-1
     assert np.max(np.abs(poses['receiver_time_sec'][indices]-frames['time']))<1e-9
     timer=time.monotonic();clouds={};counts=np.zeros((len(frames),3),int);round_trip=0.;raw_counts=[]
-    original=ROOT/'data/raw/MissisipiPointClouds.mat'
-    semantic=ROOT/'output/mississippi_mapping_inspva_20260915/feature_observations.mat'
+    original=ROOT/'data/processed/MissisipiPointClouds.mat'
+    metadata=json.loads((out/'data_metadata.json').read_text())
+    semantic=ROOT/metadata['perceptionSource']
     with h5py.File(original) as raw_file,h5py.File(semantic) as feature_file:
         raw=raw_file['pointClouds'];data=feature_file['featureData']
         calibration=data['frameCalibration'];cal_r=calibration['rotation'][()].T;cal_t=calibration['translation'][()].ravel()
@@ -62,7 +63,6 @@ def main():
     assert np.array_equal(counts,expected) and round_trip<1e-8
     for j,name in enumerate(['curbPoints','polePoints','trafficSignPoints']):assert np.array_equal(counts[:,j],frames[name])
     np.savez_compressed(out/'display_clouds.npz',**clouds)
-    metadata=json.loads((out/'data_metadata.json').read_text())
     metadata.update(maximumSemanticRoundTripM=round_trip,
         cloudExportMethod='Direct HDF5 coordinate-only read, full inverse saved SE(3); deterministic raw-context thinning',
         elapsedSeconds=time.monotonic()-timer)

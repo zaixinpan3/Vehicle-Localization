@@ -12,7 +12,7 @@
     "rateBasis": "Both June 7 2024 bags: approximately 50 Hz after the existing affine receiver-clock conversion.",
     "reportedCovarianceKnown": false,
     "covarianceEvidence": "First recorded Imu message has all-zero angular/linear covariance (unknown by ROS definition), and orientation_covariance[0]=-1 (no orientation).",
-    "axisAndBiasCalibrationPath": "output/mncav_interface_audit_20260916/vehicle_parameters.json",
+    "axisAndBiasCalibrationPath": "data/processed/Missisipi/interface/vehicle_parameters.json",
     "physicalMountingExtrinsicsKnown": false
   },
   "lateralSimulation": {

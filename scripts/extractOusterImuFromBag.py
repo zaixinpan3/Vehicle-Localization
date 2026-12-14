@@ -77,6 +77,6 @@ def export(bag, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bag", type=Path, default=Path("data/raw/Missisipi/raw_data_2024-06-07-12-09-31_0.bag"))
-    parser.add_argument("--output", type=Path, default=Path("output/mississippi_lidar_imu/front_imu.csv"))
+    parser.add_argument("--output", type=Path, default=Path("data/processed/Missisipi/lidar_imu/front_imu.csv"))
     args = parser.parse_args()
     export(args.bag, args.output)

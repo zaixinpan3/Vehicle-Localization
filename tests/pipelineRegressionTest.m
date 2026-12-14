@@ -3,7 +3,7 @@ classdef pipelineRegressionTest < matlab.unittest.TestCase
 % Point masks are compared with immutable current-output JSON. The original
 % MAT reference supplies scenario indices and queries. Mapping reads synchronized
 % poses from the dataset. Set VEHICLE_LOCALIZATION_DATA_ROOT to the
-% folder holding raw/MissisipiPointClouds.mat and raw/downTownPointClouds.mat.
+% folder holding processed/MissisipiPointClouds.mat and processed/downTownPointClouds.mat.
 
     properties (Access = private)
         Reference
@@ -23,6 +23,11 @@ classdef pipelineRegressionTest < matlab.unittest.TestCase
             projectFolder = fileparts(fileparts(mfilename("fullpath")));
             run(fullfile(projectFolder, "setupVehicleLocalization.m"));
             loaded = load(fullfile(projectFolder, "tests", "reference", "pipelineReference.mat"));
+            % Resolve the original fixture's paths against the prepared data layout.
+            for name = ["mississippi", "downtown"]
+                [~,stem,ext] = fileparts(loaded.reference.(name).matFile);
+                loaded.reference.(name).matFile = fullfile("processed",string(stem)+ext);
+            end
             testCase.Reference = loaded.reference;
             testCase.DataRoot = string(getenv("VEHICLE_LOCALIZATION_DATA_ROOT"));
         end

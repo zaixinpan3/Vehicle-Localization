@@ -5,7 +5,7 @@ function cache=prepareMississippiLocalizationClouds(matchingFolder,options)
 % table supplies scan epochs only. Installation compensation is fixed.
     arguments
         matchingFolder (1,1) string=""
-        options.SensorFolder (1,1) string="output/mncav_wheel_only_20260916/sensors"
+        options.SensorFolder (1,1) string="data/processed/Missisipi/sensors"
         options.TiltConfiguration (1,1) struct=lidarImuTiltConfig()
         options.MapFile (1,1) string=""
         options.MotionInputs (1,1) struct=struct()

@@ -43,13 +43,13 @@ function summary=judgeReceiverContradictions()
 %    kilonewtons per degree).
 % 4. Gyro check of the heading through turns (report only).
     HALF_WINDOW=2.0;MINIMUM_SAMPLES=150;MARGIN=0.02;
-    root=setupVehicleLocalization();out=fullfile(root,'output','receiver_reference');
+    root=setupVehicleLocalization();out=fullfile(root,'data','processed','Missisipi','receiver_reference');
     samples=readtable(fullfile(out,'consistency_samples.csv'));
     candidates=readtable(fullfile(out,'contradiction_candidates.csv'));
-    poses=readtable(fullfile(root,'data','raw','Missisipi','gnss','raw_data_2024-06-07-12-09-31_0_front_lidar_synchronized_pose_1_1170.csv'));
-    inspva=readtable(fullfile(root,'data','raw','Missisipi','gnss','raw_data_2024-06-07-12-09-31_0_inspva.csv'));
+    poses=readtable(fullfile(root,'data','processed','Missisipi','gnss','raw_data_2024-06-07-12-09-31_0_front_lidar_synchronized_pose_1_1170.csv'));
+    inspva=readtable(fullfile(root,'data','processed','Missisipi','gnss','raw_data_2024-06-07-12-09-31_0_inspva.csv'));
     assert(height(inspva)==height(samples),'Consistency table and INSPVA log differ in length.');
-    prepared=prepareMncavMotionInputs("output/mncav_wheel_only_20260916/sensors");
+    prepared=prepareMncavMotionInputs("data/processed/Missisipi/sensors");
     h=prepared.highRate;
     lateral=runLateralVelocityObserver(h,designLateralObserverGains(lateralObserverConfig()),lateralObserverConfig());
     interface=jsondecode(fileread(fullfile(root,'config','mncavReplayInterface.json')));vehicle=mncavVehicleConfig();

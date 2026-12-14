@@ -8,8 +8,8 @@ function result=showMississippiPoleReference(frameIndex,exportFolder)
         exportFolder (1,1) string=""
     end
     root=fileparts(fileparts(mfilename('fullpath')));addpath(root);setupVehicleLocalization;
-    [frame,total]=loadPointCloudFrame(fullfile(root,'data','raw','MissisipiPointClouds.mat'),frameIndex);
-    cache=load(fullfile(root,'output','pole_precision_20260927','mississippi.mat'),'frames','references');
+    [frame,total]=loadPointCloudFrame(fullfile(root,'data','processed','MissisipiPointClouds.mat'),frameIndex);
+    cache=load(fullfile(root,'data','processed','Missisipi','perception_reference','mississippi.mat'),'frames','references');
     at=find(cache.frames==frameIndex,1);assert(~isempty(at),'No stored fine reference for this frame.');
     ref=cache.references{at};xyz=double([frame.x(:),frame.y(:),frame.z(:)]);
     indices=find(all(isfinite(xyz),2));fine=double(ref.pointIndices(:));

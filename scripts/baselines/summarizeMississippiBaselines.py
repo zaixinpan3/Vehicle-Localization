@@ -13,7 +13,7 @@ METHODS = {
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--folder", type=Path, default=Path("output/mississippi_baselines_20261030"))
+    parser.add_argument("--folder", type=Path, required=True)
     folder = parser.parse_args().folder
     rows = []
     for drive in (1, 2):

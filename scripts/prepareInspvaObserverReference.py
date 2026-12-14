@@ -17,7 +17,7 @@ from receiverClock import ensure_clock, convert_time, native_seconds
 
 def main():
     root = Path(__file__).resolve().parents[1]
-    folder = root / "data/raw/Missisipi/gnss"
+    folder = root / "data/processed/Missisipi/gnss"
     stem = "raw_data_2024-06-07-12-09-31_0"
     source = folder / (stem + "_inspva.csv")
     frames = folder / (stem + "_front_lidar_points.csv")
@@ -31,7 +31,7 @@ def main():
     gamma = np.asarray(Proj("EPSG:32615").get_factors(lon, lat).meridian_convergence)
     yaw = np.unwrap(np.deg2rad(90 - ins["azimuth_deg"] + gamma))
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=root / 'output/receiver_synchronized_inputs')
+    parser.add_argument('--output', type=Path, default=root / 'data/processed/Missisipi/receiver_synchronized_inputs')
     output = parser.parse_args().output
     output.mkdir(parents=True, exist_ok=True)
     values = np.column_stack((receiver - start, east, north, ins["height_m"], yaw, ins["ins_status"]))

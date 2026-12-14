@@ -78,7 +78,7 @@ classdef pillarPoleDistributionTest < matlab.unittest.TestCase
             fine=perceptionConfig('Mississippi','offline');t.verifyFalse(isfield(fine.offGroundFeatures.pole,'distributionValidation'));
         end
         function sparseMississippiShaftSurvivesSpecialistDecision(t)
-            root=fileparts(fileparts(mfilename('fullpath')));file=fullfile(root,'data/raw/MissisipiPointClouds.mat');
+            root=fileparts(fileparts(mfilename('fullpath')));file=fullfile(root,'data/processed/MissisipiPointClouds.mat');
             t.assumeTrue(isfile(file));frame=loadPointCloudFrame(file,857);
             p=perceiveFrame(frame,perceptionConfig('Mississippi'));g=p.candidates.geometry;
             cellXY=floor(([16.97 -3.71]-g.origin)./g.cellSize)+1;
@@ -87,7 +87,7 @@ classdef pillarPoleDistributionTest < matlab.unittest.TestCase
             t.verifyTrue(ismember(owner,selected),'The sparse continuous shaft must survive final classification.');
         end
         function splitMississippiShaftRetainsBothOwners(t)
-            root=fileparts(fileparts(mfilename('fullpath')));file=fullfile(root,'data/raw/MissisipiPointClouds.mat');
+            root=fileparts(fileparts(mfilename('fullpath')));file=fullfile(root,'data/processed/MissisipiPointClouds.mat');
             t.assumeTrue(isfile(file));frame=loadPointCloudFrame(file,856);
             cfg=perceptionConfig('Mississippi');cfg.coarseProbabilityCloud.storeDiagnostics=true;
             current=perceiveFrame(frame,cfg);
@@ -122,7 +122,7 @@ classdef pillarPoleDistributionTest < matlab.unittest.TestCase
             t.verifyEmpty(recoverSplitPoleShaft(zeros(0,numel(names)),names,zeros(0,1),cfg));
         end
         function emptyMarginCroppingPreservesPoleContext(t)
-            root=fileparts(fileparts(mfilename('fullpath')));file=fullfile(root,'data','raw','downTownPointClouds.mat');
+            root=fileparts(fileparts(mfilename('fullpath')));file=fullfile(root,'data','processed','downTownPointClouds.mat');
             t.assumeTrue(isfile(file));frame=loadPointCloudFrame(file,375);cfg=perceptionConfig('Downtown');
             cfg.voxel.useNativeKernels=perceptionNativeAvailable;cfg.groundSegmentation.useNativeKernels=perceptionNativeAvailable;
             cfg.offGroundFeatures.useNativeKernels=perceptionNativeAvailable;g=pillarizePointCloud(frame,cfg.voxel);

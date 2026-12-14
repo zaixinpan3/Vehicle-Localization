@@ -29,11 +29,11 @@
   "uncertainty": "Per-sample robust training residual sigma with 0.05 m floor per body axis; declared 1 degree heading sigma; unknown receiver correlations",
   "sources": [
     {
-      "path": "output/mncav_bestpos_alignment_20260917/calibration_sources/bestpos.csv",
+      "path": "data/processed/Missisipi/bestpos/calibration_sources/bestpos.csv",
       "sha256": "6ce9cd73e130743f18abc3be7ace6f08c7ada5b1cfde5310e53f8e25adcbf3ae"
     },
     {
-      "path": "output/mncav_bestpos_alignment_20260917/calibration_sources/inspva.csv",
+      "path": "data/processed/Missisipi/bestpos/calibration_sources/inspva.csv",
       "sha256": "420a5391e7704d580b9340491b098a6ebd5d921b3101f9facac741a71bac0075"
     }
   ]

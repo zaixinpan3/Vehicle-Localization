@@ -32,7 +32,7 @@ classdef poleShaftCompletionTest < matlab.unittest.TestCase
         end
         function twoMeterSupportRejectsDiffuseShaft(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,1047);cfg=perceptionConfig("Mississippi","offline");
             cfg.fine.poleWideSurfaceMinimumAxisStd=Inf;
@@ -46,7 +46,7 @@ classdef poleShaftCompletionTest < matlab.unittest.TestCase
         end
         function recordedShaftSurvivesUnorganizedPermutation(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,1047);cfg=perceptionConfig("Mississippi","offline");
             beforeCfg=cfg;beforeCfg.fine.poleWideSurfaceMinimumAxisStd=Inf;

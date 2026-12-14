@@ -64,7 +64,7 @@ def main():
     parser.add_argument("--bag", type=Path,
                         default=Path("data/raw/Missisipi/raw_data_2024-06-07-12-09-31_0.bag"))
     parser.add_argument("--output-dir", type=Path,
-                        default=Path("output/mississippi_20240607_120931_20260907/sensors"))
+                        default=Path("data/processed/Missisipi/sensors"))
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     rows = {kind: [] for kind in TOPICS.values()}

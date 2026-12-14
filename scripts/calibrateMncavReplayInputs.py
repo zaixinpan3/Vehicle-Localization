@@ -19,9 +19,9 @@ from receiverClock import ensure_clock, convert_time, native_seconds
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sensor-folder', type=Path, default=Path(
-        'output/mississippi_20240607_120931_20260907/calibration_sensors'))
+        'data/processed/Missisipi/calibration_sensors'))
     parser.add_argument('--output', type=Path, default=Path(
-        'output/mississippi_20240607_120931_20260907/vehicle_parameters.json'))
+        'data/processed/Missisipi/calibration/vehicle_parameters.json'))
     args = parser.parse_args()
     ins = pd.read_csv(args.sensor_folder/'inspva.csv')
     imu = pd.read_csv(args.sensor_folder/'imu.csv')

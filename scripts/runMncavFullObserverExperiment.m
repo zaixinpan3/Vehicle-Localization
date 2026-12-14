@@ -5,17 +5,17 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
 % required. Historical motion caches without lateral validity are rejected.
 % BESTPOS is INS aided; scoring uses the corrected same-drive receiver reference.
 % Initialize at the first synchronized scan with valid BESTPOS and HEADING2.
+% Pass an output folder to export the replay and plots.
     arguments
-        outputFolder (1,1) string="output/mncav_overlap_localization/observer"
+        outputFolder (1,1) string=""
         options.MatchingFolder (1,1) string=""
         options.CoarseSourceFile (1,1) string=""
         options.MapFile (1,1) string=""
         options.FrameCalibration (1,1) struct=struct()
     end
     root=setupVehicleLocalization();
-    if ~isfolder(outputFolder),mkdir(outputFolder);end
     overlapConfig=overlapGradientConfig();
-    sensorFolder="output/mncav_wheel_only_20260916/sensors";
+    sensorFolder="data/processed/Missisipi/sensors";
     [prepared,inputMetadata]=prepareMncavMotionInputs(sensorFolder);
     h=prepared.highRate;
     lateralDesign=designLateralObserverGains(lateralObserverConfig());
@@ -37,12 +37,12 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
         string(sourceCache.clockModelId)==prepared.clockModelId, ...
         'VehicleLocalization:CoarseCacheMismatch','Coarse horizon configuration or clock is stale.');
     calls=sourceCache.calls;n=height(calls);
-    bestMetadata=jsondecode(fileread('output/receiver_synchronized_inputs/bestpos_metadata.json'));
-    referenceMetadata=jsondecode(fileread('output/receiver_reference/reference_metadata.json'));
+    bestMetadata=jsondecode(fileread('data/processed/Missisipi/receiver_synchronized_inputs/bestpos_metadata.json'));
+    referenceMetadata=jsondecode(fileread('data/processed/Missisipi/receiver_reference/reference_metadata.json'));
     assert(string(bestMetadata.clock.modelId)==prepared.clockModelId && ...
         string(referenceMetadata.clock.modelId)==prepared.clockModelId, ...
         'VehicleLocalization:ClockMismatch','BESTPOS, reference and motion clocks must agree.');
-    bestpos=readtable('output/receiver_synchronized_inputs/bestpos.csv');
+    bestpos=readtable('data/processed/Missisipi/receiver_synchronized_inputs/bestpos.csv');
     information=nan(2,2,height(bestpos));
     for k=find(logical(bestpos.valid)).'
         information(:,:,k)=[bestpos.informationXX(k),bestpos.informationXY(k);bestpos.informationXY(k),bestpos.informationYY(k)];
@@ -84,7 +84,7 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
     timer=tic;
     estimate=runFullLocalizationObserver(data,cfg,LateralInputs=lateral);
     seconds=toc(timer);
-    native=readtable('output/receiver_reference/corrected_native_reference.csv');
+    native=readtable('data/processed/Missisipi/receiver_reference/corrected_native_reference.csv');
     reference=interp1(native.time,[native.x,native.y,native.psi],t,'linear');
     runs={struct('scenario',"both",'estimate',estimate,'seconds',seconds)};
     d=estimate.diagnostics;
@@ -107,6 +107,11 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
         'initialFrame',initialFrame,'initialization',"First synchronized BESTPOS and HEADING2 pose at the calibrated vehicle point, with measured wheel/lateral velocity", ...
         'limitations',"Same-drive map and reference; INS-aided BESTPOS correlated with reference; offline motion reconstruction"), ...
         'design',runs{1}.estimate.observer,'metrics',metrics);
+    disp(metrics(metrics.population=="full",:));
+    if outputFolder == ""
+        return
+    end
+    if ~isfolder(outputFolder),mkdir(outputFolder);end
     wheel=prepared.wheelVelocity;
     save(fullfile(outputFolder,'experiment.mat'),'data','lateral','lateralDesign','cfg','runs','reference','wheel','report','bestpos','-v7.3');
     writetable(metrics,fullfile(outputFolder,'metrics.csv'));
@@ -120,7 +125,6 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
     plot(t,rad2deg(atan2(sin(angle),cos(angle))));
     ylabel('Heading discrepancy (deg)');xlabel('Receiver time (s)');grid on;
     exportgraphics(fig,fullfile(outputFolder,'comparison.png'),Resolution=160);close(fig);
-    disp(metrics(metrics.population=="full",:));
 end
 
 function m=score(pose,reference)

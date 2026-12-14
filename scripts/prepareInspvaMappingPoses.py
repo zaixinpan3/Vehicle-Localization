@@ -102,7 +102,7 @@ def prepare(lidar_path, inspva_path, output_path):
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
-    folder = root / "data/raw/Missisipi/gnss"
+    folder = root / "data/processed/Missisipi/gnss"
     stem = "raw_data_2024-06-07-12-09-31_0"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lidar", type=Path, default=folder / (stem + "_front_lidar_points.csv"))

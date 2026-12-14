@@ -14,7 +14,7 @@ from rosbags.rosbag1 import Reader
 from rosbags.typesys import Stores, get_typestore, get_types_from_msg
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "output/mncav_interface_audit_20260916"
+OUT = ROOT / "data/processed/Missisipi/interface"
 TOPICS = ["/novatel/oem7/insconfig", "/novatel/oem7/heading2", "/novatel/oem7/insstdev",
           "/vehicle/steering_curvature", "/vehicle/wheel_speed_report", "/vehicle/ulc_report",
           "/vehicle/offset_angle_error", "/vehicle/pre_offset_angle_error", "/vehicle/pre_pre_offset_angle_error"]

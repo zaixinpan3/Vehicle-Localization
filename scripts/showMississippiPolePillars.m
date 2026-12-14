@@ -14,8 +14,8 @@ function result=showMississippiPolePillars(frameIndex,exportFolder)
     end
     root=fileparts(fileparts(mfilename('fullpath')));addpath(root);setupVehicleLocalization;
     addpath(fullfile(root,'research','pillar_fine_alignment_20260926'));
-    source=fullfile(root,'data','raw','MissisipiPointClouds.mat');
-    referenceFile=fullfile(root,'output','pole_precision_20260927','mississippi.mat');
+    source=fullfile(root,'data','processed','MissisipiPointClouds.mat');
+    referenceFile=fullfile(root,'data','processed','Missisipi','perception_reference','mississippi.mat');
     assert(isfile(referenceFile),'The frozen original fine-reference cache is required.');
     [frame,totalFrames]=loadPointCloudFrame(source,frameIndex);
     cache=load(referenceFile,'frames','references');at=find(cache.frames==frameIndex,1);
@@ -107,7 +107,7 @@ function result=showMississippiPolePillars(frameIndex,exportFolder)
         'displayXYBounds',[min([low(1:2);origin],[],1);max([high(1:2);[xEdges(end) yEdges(end)]],[],1)], ...
         'highlightRGB',orange,'markerSize',4,'featureOverlay',false,'cameraZoomStyle',z.getAxes3DPanAndZoomStyle(ax), ...
         'scoreThreshold',cfg.offGroundFeatures.pole.distributionValidation.minimumScore, ...
-        'referenceSource','Frozen original fine point indices from output/pole_precision_20260927/mississippi.mat');
+        'referenceSource','Frozen original fine point indices from data/processed/Missisipi/perception_reference/mississippi.mat');
     result=struct('figure',fig,'axes',ax,'frame',frame,'perception',p, ...
         'reference',ref,'metrics',metrics,'sourceScatter',cloud,'referenceLegend',truth,'pillarPatches',cellHandles);
     setappdata(fig,'PolePillarComparison',metrics);

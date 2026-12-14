@@ -13,12 +13,13 @@ function report=validateSyntheticLocalizationCascade(outputFolder,options)
 % All signals are synthetic; no recorded data or reference trajectory is read.
 % NoiseOverrides replaces named noise settings for ablations; Scenarios
 % selects a subset (pass/fail checks then need the complete default set).
+% Pass an output folder to export the simulation and plots.
     arguments
-        outputFolder (1,1) string="output/synthetic_localization_cascade_20260929"
+        outputFolder (1,1) string=""
         options.NoiseOverrides (1,1) struct=struct()
         options.Scenarios (1,:) string=strings(1,0)
     end
-    setupVehicleLocalization();if ~isfolder(outputFolder),mkdir(outputFolder);end
+    setupVehicleLocalization();
     lateralCfg=lateralObserverConfig();design=designLateralObserverGains(lateralCfg);
     cfg=mncavFullObserverConfig();settings=scenarioSettings(lateralCfg,cfg);
     % Generate every stress case with the same design for the declared synthetic receiver.
@@ -93,19 +94,28 @@ function report=validateSyntheticLocalizationCascade(outputFolder,options)
         'settledHeadingRmseDeg','settledSpeedRmseMps','settledLateralVelocityRmseMps', ...
         'lastTenCmExceedanceS', ...
         'rawGnssRmseM','rawLidarRmseM','gnssPoseSamples','lidarSamples','gnssPositionSamples','receiverHeadingSamples'});
-    writetable(table_,fullfile(outputFolder,'metrics.csv'));
+    if outputFolder ~= ""
+        if ~isfolder(outputFolder),mkdir(outputFolder);end
+        writetable(table_,fullfile(outputFolder,'metrics.csv'));
+    end
     if ~isempty(options.Scenarios)
         report=struct('settings',rmfield(settings,'steering'),'metrics',table_);
-        save(fullfile(outputFolder,'experiment.mat'),'report','runs','settings','-v7.3');return;
+        if outputFolder ~= ""
+            save(fullfile(outputFolder,'experiment.mat'),'report','runs','settings','-v7.3');
+        end
+        return
     end
-    checks=evaluateChecks(runs,settings);writetable(checks,fullfile(outputFolder,'checks.csv'));
-    plotRuns(runs,outputFolder);
+    checks=evaluateChecks(runs,settings);
     report=struct('settings',rmfield(settings,'steering'),'metrics',table_,'checks',checks, ...
         'allChecksPassed',all(checks.passed),'lateralDesignSolverSolved',design.solverSolved, ...
         'lateralVertexGainNorms',arrayfun(@(k) norm(design.vertexGains(:,:,k)),1:size(design.vertexGains,3)), ...
         'observerKind',cfg.kind,'scope',"Synthetic signals only; truth plant equals the lateral design model except plant_mismatch_both. Not a recorded-data or hardware validation.");
-    save(fullfile(outputFolder,'experiment.mat'),'report','runs','settings','design','-v7.3');
-    writeJson(fullfile(outputFolder,'summary.json'),rmfield(report,'metrics'));
+    if outputFolder ~= ""
+        writetable(checks,fullfile(outputFolder,'checks.csv'));
+        plotRuns(runs,outputFolder);
+        save(fullfile(outputFolder,'experiment.mat'),'report','runs','settings','design','-v7.3');
+        writeJson(fullfile(outputFolder,'summary.json'),rmfield(report,'metrics'));
+    end
     disp(checks);
 end
 

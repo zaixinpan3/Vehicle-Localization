@@ -11,7 +11,7 @@ classdef perceptionFeatureSelectionTest < matlab.unittest.TestCase
             root=fileparts(fileparts(mfilename('fullpath')));
             testCase.applyFixture(matlab.unittest.fixtures.PathFixture(root));
             setupVehicleLocalization;
-            file=fullfile(root,'data','raw','downTownPointClouds.mat');
+            file=fullfile(root,'data','processed','downTownPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             testCase.Frame=loadPointCloudFrame(file,200);
         end

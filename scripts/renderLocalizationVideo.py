@@ -2,7 +2,7 @@
 """Render synchronized MnCAV localization and recorded LiDAR perception.
 
 First exportLocalizationVideoData in MATLAB and prepareLocalizationVideoClouds.py. Then:
-uv run --offline --with numpy --with pillow python scripts/renderLocalizationVideo.py
+uv run --offline --with numpy --with pillow python scripts/renderLocalizationVideo.py --output VIDEO_DIR
 Use --preview-only to inspect six frames before encoding the full replay.
 USGS/USDA aerial orthoimagery supplies geographic context only.
 """
@@ -355,7 +355,7 @@ def validate_video(out, fps):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,default=ROOT/'output/localization_video_20260917')
+    parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--preview-only',action='store_true')
     parser.add_argument('--validate-only',action='store_true')
     parser.add_argument('--fps',type=int,default=30)

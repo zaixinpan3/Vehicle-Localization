@@ -18,12 +18,12 @@ from rosbags.typesys import Stores, get_typestore
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frame", type=int, default=260)
-    parser.add_argument("--output", type=Path, default=Path("output/height_bias_diagnosis"))
+    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     stem = "raw_data_2024-06-07-12-09-31_0"
     raw = root / "data/raw/Missisipi"
-    with (raw / f"gnss/{stem}_front_lidar_points.csv").open() as handle:
+    with (root / "data/processed/Missisipi/gnss" / f"{stem}_front_lidar_points.csv").open() as handle:
         row = next(r for r in csv.DictReader(handle) if int(r["frame_index"]) == args.frame)
     stamp = float(row["stamp_sec"])
     store = get_typestore(Stores.ROS1_NOETIC)

@@ -29,7 +29,7 @@ classdef poleVerticalContinuityTest < matlab.unittest.TestCase
         end
         function rejectsReportedHighFragment(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,1137);cfg=perceptionConfig("Mississippi","offline");
             % Isolate point-run trimming from the candidate-level continuity gate.
@@ -44,7 +44,7 @@ classdef poleVerticalContinuityTest < matlab.unittest.TestCase
         end
         function unqualifiedBridgeCannotSupportDetachedOutput(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
             annotation=jsondecode(fileread(fullfile(root,'tests','reference','poleOutputContinuity615.json')));
             frame=loadPointCloudFrame(file,annotation.frameIndex);cfg=perceptionConfig("Mississippi","offline");
             actual=perceiveFrame(frame,cfg);

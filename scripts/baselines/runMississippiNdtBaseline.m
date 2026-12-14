@@ -1,7 +1,7 @@
 function runMississippiNdtBaseline(folder,tmp)
 % Calibrate NDT on twenty prefix scans; test with only the EKF prediction seed.
     arguments
-        folder string="output/mississippi_baselines_20261030"
+        folder string
         tmp string="/tmp/pdvl_mississippi_baselines"
     end
     setupVehicleLocalization();addpath(fileparts(mfilename('fullpath')));maxNumCompThreads(2);[d,~,ref]=mississippiBaselineCalibrationInputs(tmp);

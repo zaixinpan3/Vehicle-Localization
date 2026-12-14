@@ -19,7 +19,7 @@ classdef curbCompetingEdgeTest < matlab.unittest.TestCase
         end
         function recoversReportedRightBoundary600(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
             annotation=jsondecode(fileread(fullfile(root,'tests','reference','curbBoundaryVicinity600.json')));
             frame=loadPointCloudFrame(file,600);cfg=perceptionConfig("Mississippi","offline");
             previous=cfg;previous.fine.curbCompetingEdgeScoreWeight=0;
@@ -65,7 +65,7 @@ classdef curbCompetingEdgeTest < matlab.unittest.TestCase
         end
         function recoversLeftBoundaryWithoutResamplingRightBoundary(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
             annotation=jsondecode(fileread(fullfile(root,'tests','reference','curbBoundaryVicinity276.json')));
             frame=loadPointCloudFrame(file,276);cfg=perceptionConfig("Mississippi","offline");
             % Isolate the gradient-ratio correction from later validation gates.
@@ -91,7 +91,7 @@ classdef curbCompetingEdgeTest < matlab.unittest.TestCase
         end
         function rejectsRaisedBoundaryAfterStrongReconstruction(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,615);cfg=perceptionConfig("Mississippi","offline");
             % Isolate local edge competition from subsequent road validation.
             cfg.fine.curbMaximumRoadSurfaceResidualMeters=Inf;
@@ -141,7 +141,7 @@ classdef curbCompetingEdgeTest < matlab.unittest.TestCase
         end
         function followsReportedBendWithoutOuterShortcuts(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
             annotation=jsondecode(fileread(fullfile(root,'tests','reference','curbBoundaryVicinity832.json')));
             frame=loadPointCloudFrame(file,832);cfg=perceptionConfig("Mississippi","offline");
             actual=perceiveFrame(frame,cfg);xyz=double([frame.x(:),frame.y(:),frame.z(:)]);
@@ -158,7 +158,7 @@ classdef curbCompetingEdgeTest < matlab.unittest.TestCase
         end
         function recoversRecordedVicinityAndRejectsReportedPoints(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
             annotation=jsondecode(fileread(fullfile(root,'tests','reference','curbBoundaryVicinity832.json')));
             frame=loadPointCloudFrame(file,832);cfg=perceptionConfig("Mississippi","offline");
             actual=perceiveFrame(frame,cfg);ids=find(actual.featureMasks.curb);

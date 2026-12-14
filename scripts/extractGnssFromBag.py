@@ -35,7 +35,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("data/raw/Missisipi/gnss"),
+        default=Path("data/processed/Missisipi/gnss"),
         help="Directory where CSV and manifest files will be written.",
     )
     return parser.parse_args()

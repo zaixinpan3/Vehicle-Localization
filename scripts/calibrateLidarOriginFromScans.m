@@ -2,10 +2,10 @@ function report=calibrateLidarOriginFromScans(inputFolder,outputFolder)
 % calibrateLidarOriginFromScans Cross-check origin offset with raw 3-D surfaces.
 % Independent calibration drive only; reference poses initialize relative ICP.
     arguments
-        inputFolder (1,1) string="output/lidar_origin_20260922/calibration_inputs"
-        outputFolder (1,1) string="output/lidar_origin_20260922/raw_calibration"
+        inputFolder (1,1) string="data/processed/Missisipi/lidar_calibration"
+        outputFolder (1,1) string=""
     end
-    setupVehicleLocalization();if ~isfolder(outputFolder),mkdir(outputFolder);end
+    setupVehicleLocalization();
     poses=readtable(fullfile(inputFolder,'poses.csv'));n=height(poses);frames=poses.frame_index;
     clouds=cell(n,1);rotation=zeros(3,3,n);position=zeros(n,3);planar=zeros(n,3);
     for k=1:n
@@ -39,7 +39,10 @@ function report=calibrateLidarOriginFromScans(inputFolder,outputFolder)
     end
     pairs=cell2table(rows,VariableNames={'queryFrame','fixedFrame','training','qualityPassed','rmseM', ...
         'errorX','errorY','yawErrorRad','queryPoints','fixedPoints','referenceYawChangeDeg','overlap','medianDistanceM'});
-    save(fullfile(outputFolder,'raw_pairs.mat'),'pairs','queryPose','fixedPose','matchedPose','transforms');
+    if outputFolder ~= ""
+        if ~isfolder(outputFolder),mkdir(outputFolder);end
+        save(fullfile(outputFolder,'raw_pairs.mat'),'pairs','queryPose','fixedPose','matchedPose','transforms');
+    end
     use=pairs.training & pairs.qualityPassed;
     [calibration,fit]=localizationSupport.fitLidarTranslationCalibration(queryPose(use,:),fixedPose(use,:),matchedPose(use,:));
     calibration.identifier="mncav-front-lidar-reference-12-11-24-raw-planar-v1";
@@ -55,6 +58,7 @@ function report=calibrateLidarOriginFromScans(inputFolder,outputFolder)
         'validationAfterRmseM',sqrt(mean(pairs.correctedResidualM(v).^2)), ...
         'evaluationDriveUsed',false,'referencePoint',"recorded_INS_output_point", ...
         'limitations',"Diagnostic only; no acceptable validation pairs means an inconclusive calibration, not a validated offset");
+    if outputFolder == "", return; end
     save(fullfile(outputFolder,'fit.mat'),'report','pairs','queryPose','fixedPose','matchedPose','transforms','-v7.3');
     writetable([pairs,array2table([queryPose,fixedPose,matchedPose], ...
         VariableNames={'qx','qy','qa','fx','fy','fa','mx','my','ma'})],fullfile(outputFolder,'relative_poses.csv'));

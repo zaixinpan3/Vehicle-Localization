@@ -20,8 +20,8 @@ def main():
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bag', type=Path, default=root / 'data/raw/Missisipi/raw_data_2024-06-07-12-11-24_0.bag')
-    parser.add_argument('--inspva', type=Path, default=root / 'output/mncav_bestpos_alignment_20260917/calibration_sources/inspva.csv')
-    parser.add_argument('--output', type=Path, default=root / 'output/lidar_origin_20260922/calibration_inputs')
+    parser.add_argument('--inspva', type=Path, default=root / 'data/processed/Missisipi/bestpos/calibration_sources/inspva.csv')
+    parser.add_argument('--output', type=Path, default=root / 'data/processed/Missisipi/lidar_calibration')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     # Fixed calibration/validation windows selected for turning motion.

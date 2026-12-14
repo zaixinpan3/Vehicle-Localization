@@ -5,6 +5,7 @@ Requires numpy, pyproj, and rosbags. UTM-projected INSPVA is an alternate
 same-receiver reference, not independent ground truth or a corrected map.
 """
 from pathlib import Path
+import argparse
 import csv
 import importlib.util
 import json
@@ -13,8 +14,7 @@ from pyproj import Transformer
 from rosbags.rosbag1 import Reader
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "output/mncav_error_diagnosis_20260914"
-BASE = ROOT / "data/raw/Missisipi/gnss/raw_data_2024-06-07-12-09-31_0"
+BASE = ROOT / "data/processed/Missisipi/gnss/raw_data_2024-06-07-12-09-31_0"
 
 
 def read(path):
@@ -22,12 +22,16 @@ def read(path):
 
 
 def main():
-    OUT.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("replay", type=Path, help="Replay with matching/calls.csv and trajectory.csv")
+    parser.add_argument("audit", type=Path, help="Audit folder containing matching_seeds.csv")
+    args = parser.parse_args()
+    audit_dir = args.audit
     pva = read(str(BASE) + "_inspva.csv")
     odom = read(str(BASE) + "_odom.csv")
     best = read(str(BASE) + "_bestpos.csv")
-    calls = read(ROOT / "output/mncav_full_localization_20260914/matching/calls.csv")
-    trajectory = read(ROOT / "output/mncav_full_localization_20260914/trajectory.csv")
+    calls = read(args.replay / "matching/calls.csv")
+    trajectory = read(args.replay / "trajectory.csv")
     project = Transformer.from_crs(4326, 32615, always_xy=True)
     pva_xy = np.column_stack(project.transform(pva["longitude_deg"], pva["latitude_deg"]))
     best_xy = np.column_stack(project.transform(best["longitude_deg"], best["latitude_deg"]))
@@ -112,11 +116,11 @@ def main():
                     compared.append(dict(index=int(odom["index"][j]),maximumExportDifference=delta));found=True;break
             assert found, f"Original bag verification did not resolve row {j}"
     audit["originalBagChecks"] = compared
-    with (OUT/"reference_audit.json").open("w") as stream: json.dump(audit,stream,indent=2)
-    np.savetxt(OUT/"pva_reference.csv",np.column_stack([pva_time,pva_xy]),delimiter=",",header="time,x,y",comments="")
-    np.savetxt(OUT/"reference_comparison.csv",np.column_stack([t,old,alternate,global_xy]),delimiter=",",header="time,odomX,odomY,pvaX,pvaY,observerX,observerY",comments="")
-    seeds=read(OUT/"matching_seeds.csv")
-    with (OUT/"matching_seed_reference_audit.csv").open("w",newline="") as stream:
+    with (audit_dir / "reference_audit.json").open("w") as stream: json.dump(audit,stream,indent=2)
+    np.savetxt(audit_dir / "pva_reference.csv",np.column_stack([pva_time,pva_xy]),delimiter=",",header="time,x,y",comments="")
+    np.savetxt(audit_dir / "reference_comparison.csv",np.column_stack([t,old,alternate,global_xy]),delimiter=",",header="time,odomX,odomY,pvaX,pvaY,observerX,observerY",comments="")
+    seeds=read(audit_dir / "matching_seeds.csv")
+    with (audit_dir / "matching_seed_reference_audit.csv").open("w",newline="") as stream:
         writer=csv.writer(stream,lineterminator="\n");writer.writerow(["frame","referenceSeed","odomDiscrepancyM","pvaDiscrepancyM"])
         for row in seeds:
             j=int(row["frame"])-1

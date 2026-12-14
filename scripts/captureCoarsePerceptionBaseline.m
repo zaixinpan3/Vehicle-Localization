@@ -20,7 +20,7 @@ function captureCoarsePerceptionBaseline(referenceRoot, snapshotFolder, referenc
         if k>=20, snapshot.dataset="downtown"; filename='downTownPointClouds.mat'; end
         output=fullfile(snapshotFolder,sprintf('%s_%04d.mat',snapshot.dataset,indices(k)));
         assert(~isfile(output),'Refusing to overwrite a frozen baseline: %s',output);
-        snapshot.frame=loadPointCloudFrame(fullfile(root,'data','raw',filename),indices(k));
+        snapshot.frame=loadPointCloudFrame(fullfile(root,'data','processed',filename),indices(k));
         snapshot.coarse=perceiveFrame(snapshot.frame,cfg);
         snapshot.offline=perceiveFrame(snapshot.frame,offlineCfg);
         snapshot.seconds=zeros(1,7);

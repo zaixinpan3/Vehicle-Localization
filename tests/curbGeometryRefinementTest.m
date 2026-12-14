@@ -8,7 +8,7 @@ classdef curbGeometryRefinementTest < matlab.unittest.TestCase
     methods (Test)
         function rejectsReportedNearlyPlanarPoints(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            path=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(path));
+            path=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(path));
             frame=loadPointCloudFrame(path,91);cfg=perceptionConfig("Mississippi","offline");
             cfg.fine.curbContinuationLengthMeters=0;
             cfg.fine.curbMinimumOutputSupportCells=0;
@@ -79,7 +79,7 @@ classdef curbGeometryRefinementTest < matlab.unittest.TestCase
         end
         function recordedContinuationRecoversVicinityWithoutReplacingPoints(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            path=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(path));
+            path=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(path));
             frame=loadPointCloudFrame(path,91);cfg=perceptionConfig("Mississippi","offline");
             baselineCfg=cfg;baselineCfg.fine.curbContinuationLengthMeters=0;
             baseline=perceiveFrame(frame,baselineCfg);actual=perceiveFrame(frame,cfg);
@@ -113,7 +113,7 @@ classdef curbGeometryRefinementTest < matlab.unittest.TestCase
         end
         function recordedFrameWithExhaustedAnchorsCompletes(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            path=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(path));
+            path=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(path));
             frame=loadPointCloudFrame(path,1012);cfg=perceptionConfig('Mississippi',"offline");
             actual=perceiveFrame(frame,cfg);
             testCase.verifySize(actual.featureMasks.curb,[numel(frame.x),1]);
@@ -183,7 +183,7 @@ classdef curbGeometryRefinementTest < matlab.unittest.TestCase
         end
         function recordedCloudAcceptsFlatteningAndPermutation(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            path=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(path));
+            path=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(path));
             frame=loadPointCloudFrame(path,425);cfg=perceptionConfig("Mississippi","offline");
             reference=perceiveFrame(frame,cfg);count=numel(frame.x);
             stream=RandStream('mt19937ar','Seed',425);permutation=randperm(stream,count);
@@ -199,7 +199,7 @@ classdef curbGeometryRefinementTest < matlab.unittest.TestCase
         end
         function recordedBoundaryIsThinAndNearUserVicinity(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            matPath=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(matPath));
+            matPath=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(matPath));
             annotation=jsondecode(fileread(fullfile(root,'tests','reference','curbBoundaryVicinity.json')));
             frame=loadPointCloudFrame(matPath,425);cfg=perceptionConfig("Mississippi","offline");
             actual=perceiveFrame(frame,cfg);ids=find(actual.featureMasks.curb);

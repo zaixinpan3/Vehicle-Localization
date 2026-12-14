@@ -29,7 +29,7 @@ classdef poleCompactSupportTest < matlab.unittest.TestCase
         end
         function recoversSplitShaftWithoutImportingHighFragments(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,384);cfg=perceptionConfig("Mississippi","offline");
             beforeCfg=cfg;beforeCfg.fine.poleIndependentMaximumNeighborAxisRms=0;
@@ -67,7 +67,7 @@ end
 
 function [frame,cfg]=scene(testCase)
     root=fileparts(fileparts(mfilename('fullpath')));
-    file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+    file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
     testCase.assumeTrue(isfile(file),'Recorded source data are required.');
     frame=loadPointCloudFrame(file,1137);cfg=perceptionConfig("Mississippi","offline");
 end

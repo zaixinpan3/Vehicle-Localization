@@ -103,7 +103,7 @@ classdef coarsePerceptionPerformanceTest < matlab.unittest.TestCase
         function recordedNativeAndMatlabGroundAndFeaturesAgree(testCase,frameIndex)
             testCase.assumeTrue(perceptionNativeAvailable);
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,frameIndex);
             cfg=perceptionConfig("Mississippi","offline"); cfg.executionBackend="matlab";
@@ -116,7 +116,7 @@ classdef coarsePerceptionPerformanceTest < matlab.unittest.TestCase
         end
         function recordedCompactRasterPreservesPublicPillarIdsAndFinePoints(testCase,frameIndex)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,frameIndex);
             cfg=perceptionConfig("Mississippi","offline"); cfg.executionBackend="matlab";

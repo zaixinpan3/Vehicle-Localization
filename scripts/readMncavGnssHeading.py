@@ -31,10 +31,10 @@ def read_heading2(bag):
 def pose_heading():
     stem = "raw_data_2024-06-07-12-09-31_0"
     folder = ROOT / "data/raw/Missisipi"
-    prepared = ROOT / "output/receiver_synchronized_inputs"
+    prepared = ROOT / "data/processed/Missisipi/receiver_synchronized_inputs"
     meta = json.loads((prepared / "bestpos_metadata.json").read_text())
     fix = np.genfromtxt(prepared / "bestpos.csv", names=True, delimiter=",")
-    native = np.genfromtxt(folder / "gnss" / (stem + "_bestpos.csv"), names=True, delimiter=",")
+    native = np.genfromtxt(ROOT / "data/processed/Missisipi/gnss" / (stem + "_bestpos.csv"), names=True, delimiter=",")
     assert np.allclose(native["stamp_sec"], fix["sourceStamp"], rtol=0, atol=1e-6)
     return heading_packet(folder / (stem + ".bag"), native["gps_week"][0],
                           native["gps_seconds"][0], fix["time"], native["longitude_deg"],

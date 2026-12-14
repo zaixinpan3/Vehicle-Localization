@@ -1,9 +1,11 @@
-function metadata=exportLocalizationVideoData(outputFolder,sourceExperiment)
+function metadata=exportLocalizationVideoData(outputFolder,sourceExperiment,observationFile,callsFile)
 % exportLocalizationVideoData Export a frozen synchronous experiment for video.
 % Reference values enter visualization only. No estimator or perception rerun.
     arguments
-        outputFolder (1,1) string="output/localization_video_20260917"
-        sourceExperiment (1,1) string="output/mncav_bestpos_alignment_20260917/experiment.mat"
+        outputFolder (1,1) string
+        sourceExperiment (1,1) string
+        observationFile (1,1) string
+        callsFile (1,1) string
     end
     setupVehicleLocalization();if ~isfolder(outputFolder),mkdir(outputFolder);end
     source=load(sourceExperiment,'runs','data','reference','report');
@@ -17,12 +19,12 @@ function metadata=exportLocalizationVideoData(outputFolder,sourceExperiment)
     writetable(array2table(trajectory,VariableNames={'time','truthX','truthY','truthYaw', ...
         'estimateX','estimateY','estimateYaw','speedMps','positionErrorM','headingErrorRad'}), ...
         fullfile(outputFolder,'trajectory.csv'));
-    p=load('output/mississippi_mapping_inspva_20260915/feature_observations.mat','featureData');
+    p=load(observationFile,'featureData');
     data=p.featureData;
     % Matching CSV round-trips lose a few decimal places in receiver seconds.
     [found,indices]=ismembertol(t,data.framePoseTable.receiver_time_sec,1e-9,DataScale=1);
     assert(all(found),'Each output needs an actual perception frame.');
-    calls=readtable('output/saved_perception_inspva_20260915/calls.csv',TextType="string");
+    calls=readtable(callsFile,TextType="string");
     calls=calls(calls.mode=="per_frame_zero",:);calls=calls(indices,:);
     assert(isequal(calls.frame,reshape(data.frameIndices(indices),[],1)) && isequal(calls.time,t));
     assert(isequal(logical(calls.fullPose),source.data.lidar.valid));
@@ -36,8 +38,8 @@ function metadata=exportLocalizationVideoData(outputFolder,sourceExperiment)
     assert(abs(rms(positionError)-expected.positionRmseM)<1e-12);
     metadata=struct('experiment',"Aligned BESTPOS + LiDAR / both channels / synchronous", ...
         'sourceExperiment',sourceExperiment, ...
-        'perceptionSource',"output/mississippi_mapping_inspva_20260915/feature_observations.mat", ...
-        'rawPointSource',"data/raw/MissisipiPointClouds.mat", ...
+        'perceptionSource',observationFile, ...
+        'rawPointSource',"data/processed/MissisipiPointClouds.mat", ...
         'coordinates',"EPSG:32615; grid yaw; recorded INS output point", ...
         'time',"INSPVA receiver seconds relative to first LiDAR frame", ...
         'frames',numel(t),'firstPerceptionFrame',calls.frame(1),'lastPerceptionFrame',calls.frame(end), ...

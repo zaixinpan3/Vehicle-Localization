@@ -1,7 +1,7 @@
 function tuneMississippiEkf(folder,tmp)
 % Tune only on drive-2 t<40 s; holdout scores never select parameters.
     arguments
-        folder string="output/mississippi_baselines_20261030"
+        folder string
         tmp string="/tmp/pdvl_mississippi_baselines"
     end
     setupVehicleLocalization();addpath(fileparts(mfilename('fullpath')));maxNumCompThreads(2);

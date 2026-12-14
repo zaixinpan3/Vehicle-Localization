@@ -16,8 +16,7 @@ from scipy.optimize import least_squares
 from receiverClock import ensure_clock, convert_time, native_seconds
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = ROOT / "output/mncav_wheel_only_20260916"
-INTERFACES = ROOT / "output/mncav_interface_audit_20260916"
+BASE = ROOT / "data/processed/Missisipi"
 OUT = BASE / "calibration"
 WHEELS = ["front_left", "front_right", "rear_left", "rear_right"]
 
@@ -25,7 +24,7 @@ WHEELS = ["front_left", "front_right", "rear_left", "rear_right"]
 def prepare(sequence, parameters):
     folder = BASE / ("calibration_sensors" if sequence == "12-11-24" else "sensors")
     ins_path = (folder / "inspva.csv" if sequence == "12-11-24" else
-                ROOT / "data/raw/Missisipi/gnss/raw_data_2024-06-07-12-09-31_0_inspva.csv")
+                ROOT / "data/processed/Missisipi/gnss/raw_data_2024-06-07-12-09-31_0_inspva.csv")
     ins = pd.read_csv(ins_path)
     ins.columns = [x.replace("_deg", "").replace("_mps", "") for x in ins.columns]
     imu, steering = [pd.read_csv(folder / (name + ".csv")) for name in ["imu", "steering"]]
@@ -36,7 +35,7 @@ def prepare(sequence, parameters):
     start = 0.0
     bridge = lambda stamps: convert_time(clock, stamps)
     if sequence == "12-09-31":
-        poses = pd.read_csv(ROOT / "data/raw/Missisipi/gnss/raw_data_2024-06-07-12-09-31_0_front_lidar_points.csv")
+        poses = pd.read_csv(ROOT / "data/processed/Missisipi/gnss/raw_data_2024-06-07-12-09-31_0_front_lidar_points.csv")
         start = float(bridge(poses.stamp_sec.iloc[0]))
     native = receiver - start
     yaw = np.pi / 2 - np.deg2rad(ins.azimuth)

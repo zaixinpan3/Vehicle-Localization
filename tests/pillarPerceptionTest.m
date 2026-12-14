@@ -68,8 +68,8 @@ classdef pillarPerceptionTest < matlab.unittest.TestCase
         end
         function onlineAndOfflineUseTheirOwnLattices(testCase)
             dataRoot=string(getenv('VEHICLE_LOCALIZATION_DATA_ROOT'));
-            testCase.assumeTrue(isfile(fullfile(dataRoot,'raw','MissisipiPointClouds.mat')));
-            frame=loadPointCloudFrame(fullfile(dataRoot,'raw','MissisipiPointClouds.mat'),260);
+            testCase.assumeTrue(isfile(fullfile(dataRoot,'processed','MissisipiPointClouds.mat')));
+            frame=loadPointCloudFrame(fullfile(dataRoot,'processed','MissisipiPointClouds.mat'),260);
             cfg=perceptionConfig();
             online=perceiveFrame(frame,cfg);
             testCase.verifyEqual(online.executionMode,"coarseProbabilityCloud");
@@ -96,7 +96,7 @@ classdef pillarPerceptionTest < matlab.unittest.TestCase
         end
         function recordedFineDecisionsMatchReviewedExpectations(testCase)
             dataRoot=string(getenv('VEHICLE_LOCALIZATION_DATA_ROOT'));
-            matPath=fullfile(dataRoot,'raw','MissisipiPointClouds.mat');
+            matPath=fullfile(dataRoot,'processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(matPath));
             cfg=perceptionConfig("Mississippi","offline");
             for frameIndex=[260 300 326 370 450 550 700 850 1000 1150 150 600 900 1100 200 500 800 1050]

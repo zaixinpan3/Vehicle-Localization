@@ -4,7 +4,6 @@ function report = evaluateRepeatedObservationMap(dataRoot, outputFolder, frameIn
 % No random sampling, accuracy claim, or calibrated probability claim is made.
     root=fileparts(fileparts(mfilename('fullpath')));
     if nargin<1 || strlength(string(dataRoot))==0, dataRoot=fullfile(root,'data'); end
-    if nargin<2 || strlength(string(outputFolder))==0, outputFolder=fullfile(root,'output','repeated_observation_map'); end
     if nargin<3, frameIndices=260:289; end
     cfg=featureMapBuildConfig(); cfg.logEnabled=false;
     cfg.featureNames=["curb","pole","trafficSign"];
@@ -58,6 +57,7 @@ function report = evaluateRepeatedObservationMap(dataRoot, outputFolder, frameIn
         'queryLocations',size(queries,1),'validClassQueries',nnz(details.valid), ...
         'maximumIntensityReconstructionError',intensityError,'maximumScoreReconstructionError',scoreError, ...
         'limitation',"Construction and algebraic consistency; not independent localization accuracy or probability calibration");
+    if nargin<2 || strlength(string(outputFolder))==0, return; end
     if ~isfolder(outputFolder), mkdir(outputFolder); end
     save(fullfile(outputFolder,'recorded_map.mat'),'map','cfg','report','queries','scores','details','-v7.3');
     fid=fopen(fullfile(outputFolder,'recorded_validation.json'),'w');

@@ -38,7 +38,7 @@ classdef curbRoadSupportTest < matlab.unittest.TestCase
         end
         function rejectsCompetingContinuation458(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
             annotation=jsondecode(fileread(fullfile(root,'tests','reference','curbFalsePositive458.json')));
             frame=loadPointCloudFrame(file,458);cfg=perceptionConfig("Mississippi","offline");
             actual=perceiveFrame(frame,cfg);
@@ -56,7 +56,7 @@ classdef curbRoadSupportTest < matlab.unittest.TestCase
         end
         function rejectsReportedClutterAndPreservesRightBoundary943(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
             annotation=jsondecode(fileread(fullfile(root,'tests','reference','curbBoundaryVicinity943.json')));
             frame=loadPointCloudFrame(file,943);cfg=perceptionConfig("Mississippi","offline");
             previous=cfg;previous.fine.curbMaximumRoadSurfaceResidualMeters=Inf;

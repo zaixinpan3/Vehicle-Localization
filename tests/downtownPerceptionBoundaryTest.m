@@ -17,14 +17,14 @@ classdef downtownPerceptionBoundaryTest < matlab.unittest.TestCase
         end
 
         function recordedCoarseNeverInvokesFineValidators(testCase)
-            file=fullfile(testCase.Root,'data','raw','downTownPointClouds.mat');
+            file=fullfile(testCase.Root,'data','processed','downTownPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,25);
             auditCoarseExecution(testCase,frame,perceptionConfig('Downtown'));
         end
 
         function fineDecisionsAndRejectedPointsRemainInsideCandidates(testCase)
-            file=fullfile(testCase.Root,'data','raw','downTownPointClouds.mat');
+            file=fullfile(testCase.Root,'data','processed','downTownPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             rejected=0;
             for frameIndex=[75,200]
@@ -62,7 +62,7 @@ classdef downtownPerceptionBoundaryTest < matlab.unittest.TestCase
         end
 
         function fineCannotRestoreExplicitlyRemovedCoarseCandidates(testCase)
-            file=fullfile(testCase.Root,'data','raw','downTownPointClouds.mat');
+            file=fullfile(testCase.Root,'data','processed','downTownPointClouds.mat');
             testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,75);
             cfg=perceptionConfig('Downtown','offline');

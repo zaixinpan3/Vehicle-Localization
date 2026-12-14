@@ -57,7 +57,7 @@ writes the corrected native reference and the corrected frame poses:
     consistent or was resolved by a clear verdict; B as A without the
     solution quality or with a weak verdict; C when the heading is bridged or
     extrapolated.
-Outputs go to output/receiver_reference/. The reference is refined receiver
+Outputs go to data/processed/Missisipi/receiver_reference/. The reference is refined receiver
 data, not surveyed truth.
 """
 from pathlib import Path
@@ -71,11 +71,11 @@ import numpy as np
 from pyproj import Proj
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "output/receiver_reference"
-GNSS = ROOT / "data/raw/Missisipi/gnss/raw_data_2024-06-07-12-09-31_0_"
+OUT = ROOT / "data/processed/Missisipi/receiver_reference"
+GNSS = ROOT / "data/processed/Missisipi/gnss/raw_data_2024-06-07-12-09-31_0_"
 POSES = Path(str(GNSS) + "front_lidar_synchronized_pose_1_1170.csv")
-NATIVE = ROOT / "output/receiver_synchronized_inputs/native_reference.csv"
-NATIVE_METADATA = ROOT / "output/receiver_synchronized_inputs/reference_metadata.json"
+NATIVE = ROOT / "data/processed/Missisipi/receiver_synchronized_inputs/native_reference.csv"
+NATIVE_METADATA = ROOT / "data/processed/Missisipi/receiver_synchronized_inputs/reference_metadata.json"
 
 MOVING_SPEED = 3.0           # m/s, samples that enter the model fit and the test
 CLIP_SIGMAS = 3.0            # robust fit of the lever-arm model
@@ -463,9 +463,9 @@ def stage_build():
         framesWithChangedPosition=int((shifts > 0).sum()), maximumFramePositionChangeM=float(shifts.max()),
         poseTableInterpolationCheckMaximumM=worst_check,
         valueSources=["INSPVA, INSPVAX and BESTPOS of the 12-09-31 drive", "native INSPVA reference on the receiver clock"],
-        arbiterInputs=["output/receiver_reference/position_velocity_segments.csv (verdict per candidate)",
-                       "output/receiver_reference/straight_runs.csv (sideslip verdict per run)",
-                       "output/receiver_reference/judge_summary.json (velocity integral choice)"],
+        arbiterInputs=["data/processed/Missisipi/receiver_reference/position_velocity_segments.csv (verdict per candidate)",
+                       "data/processed/Missisipi/receiver_reference/straight_runs.csv (sideslip verdict per run)",
+                       "data/processed/Missisipi/receiver_reference/judge_summary.json (velocity integral choice)"],
         changedQuantities=["yaw on every frame", "horizontal position inside velocity-trusted segments",
                            "horizontal position at repaired single-epoch glitches"],
         scope="Reference refined from receiver data with vehicle sensors as arbiters only; not surveyed truth")

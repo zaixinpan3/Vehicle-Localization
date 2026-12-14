@@ -1,7 +1,7 @@
 function validation=validateFullLocalizationObserver(outputFolder)
 % validateFullLocalizationObserver Check recorded replay and regression scope.
     arguments
-        outputFolder (1,1) string="output/mncav_overlap_localization/observer"
+        outputFolder (1,1) string
     end
     setupVehicleLocalization();
     stored=load(fullfile(outputFolder,'experiment.mat'));

@@ -12,7 +12,7 @@ function report = evaluateHeightPerceptionRegression(referenceRoot, outputFolder
     frames=[260 550 900];
     loadedFrames=cell(3,1);
     for k=1:numel(frames)
-        loadedFrames{k}=loadPointCloudFrame(fullfile(root,'data','raw','MissisipiPointClouds.mat'),frames(k));
+        loadedFrames{k}=loadPointCloudFrame(fullfile(root,'data','processed','MissisipiPointClouds.mat'),frames(k));
     end
     timings=zeros(3,2,3);
     output=cell(3,2);

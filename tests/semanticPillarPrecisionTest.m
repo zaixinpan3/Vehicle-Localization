@@ -41,7 +41,7 @@ classdef semanticPillarPrecisionTest < matlab.unittest.TestCase
 end
 
 function frame=recordedFrame(testCase,filename,index)
-    root=setupVehicleLocalization();path=fullfile(root,'data','raw',filename);
+    root=setupVehicleLocalization();path=fullfile(root,'data','processed',filename);
     testCase.assumeTrue(isfile(path),'Recorded-data fixture is unavailable.');
     frame=loadPointCloudFrame(path,index);
 end

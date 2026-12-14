@@ -20,7 +20,7 @@
     }
   },
   "provenance": {
-    "source": "output/mncav_interface_audit_20260916/vehicle_parameters.json",
+    "source": "data/processed/Missisipi/interface/vehicle_parameters.json",
     "calibrationDrive": "raw_data_2024-06-07-12-11-24_0",
     "trainingIntervalSeconds": [
       1,

@@ -15,7 +15,7 @@ from rosbags.rosbag1 import Reader
 from extractGnssFromBag import build_typestore, read_topic_rows, bestpos_row, inspva_row, write_csv
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'output/mncav_bestpos_alignment_20260917'
+OUT = ROOT / 'data/processed/Missisipi/bestpos'
 
 
 def main():

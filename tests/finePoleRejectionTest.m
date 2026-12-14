@@ -8,7 +8,7 @@ classdef finePoleRejectionTest < matlab.unittest.TestCase
     methods (Test)
         function rejectsShortElongatedSupportWithoutPointOrder(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,28);cfg=perceptionConfig("Mississippi","offline");
             beforeCfg=cfg;beforeCfg.fine.poleShortSupportWideSurfaceMinimumAxisStd=0.12;
@@ -65,7 +65,7 @@ classdef finePoleRejectionTest < matlab.unittest.TestCase
         end
         function rejectsFrame687BorderlineClutterWithoutPointOrder(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,687);
             cfg=perceptionConfig("Mississippi","offline");
@@ -85,7 +85,7 @@ classdef finePoleRejectionTest < matlab.unittest.TestCase
         end
         function rejectsDiffuseShaftAtShortSupportBoundary(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,901);cfg=perceptionConfig("Mississippi","offline");
             beforeCfg=cfg;beforeCfg.fine.poleShortSupportMaximumRadialRms=Inf;
@@ -126,7 +126,7 @@ end
 
 function frame=recordedFrame(testCase)
     root=fileparts(fileparts(mfilename('fullpath')));
-    file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+    file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
     testCase.assumeTrue(isfile(file),'Recorded source data are required.');
     frame=loadPointCloudFrame(file,91);
 end

@@ -22,7 +22,7 @@ classdef curbBoundaryNormalTest < matlab.unittest.TestCase
         end
         function rejectsReportedBoundaryAndPreservesOtherReturns(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
             testCase.assumeTrue(isfile(file),'Recorded source data are required.');
             frame=loadPointCloudFrame(file,384);cfg=perceptionConfig("Mississippi","offline");
             % Isolate boundary-normal consensus from independent tip trimming.
@@ -54,7 +54,7 @@ classdef curbBoundaryNormalTest < matlab.unittest.TestCase
         end
         function recoversSparseObliqueCurbVicinity(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
             annotation=jsondecode(fileread(fullfile(root,'tests','reference','curbBoundaryVicinity855.json')));
             frame=loadPointCloudFrame(file,855);cfg=perceptionConfig("Mississippi","offline");
             actual=perceiveFrame(frame,cfg);xyz=double([frame.x(:),frame.y(:),frame.z(:)]);
@@ -71,7 +71,7 @@ classdef curbBoundaryNormalTest < matlab.unittest.TestCase
         end
         function labelsAtLeastHalfOfReportedContinuation(testCase)
             root=fileparts(fileparts(mfilename('fullpath')));
-            file=fullfile(root,'data','raw','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
+            file=fullfile(root,'data','processed','MissisipiPointClouds.mat');testCase.assumeTrue(isfile(file));
             annotation=jsondecode(fileread(fullfile(root,'tests','reference','curb855Continuation.json')));
             frame=loadPointCloudFrame(file,annotation.frameIndex);cfg=perceptionConfig("Mississippi","offline");
             actual=perceiveFrame(frame,cfg);

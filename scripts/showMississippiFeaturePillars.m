@@ -111,7 +111,7 @@ end
 function [references,source]=loadReference(root,frameIndex,names)
     references=cell(1,numel(names));source="";
     for worker=1:4
-        relative=fullfile('output','fine_matching_20260919',sprintf('inputs_%d.mat',worker));
+        relative=fullfile('data','processed','Missisipi','perception_reference',sprintf('inputs_%d.mat',worker));
         header=load(fullfile(root,relative),'frames');at=find(header.frames==frameIndex);
         if isempty(at),continue;end
         assert(isscalar(at),'Reference frame must occur once per partition.');

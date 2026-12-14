@@ -17,7 +17,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 
 def main():
-    folder=ROOT/'data/raw/Missisipi/gnss';stem='raw_data_2024-06-07-12-09-31_0'
+    folder=ROOT/'data/processed/Missisipi/gnss';stem='raw_data_2024-06-07-12-09-31_0'
     paths=[folder/(stem+s) for s in ['_bestpos.csv','_inspva.csv','_front_lidar_points.csv']]
     best,ins,frames=[pd.read_csv(p) for p in paths]
     clock=ensure_clock(paths[1])
@@ -44,7 +44,7 @@ def main():
         informationXY=information[:,0,1],informationYY=information[:,1,1],positionType=best.position_type,
         solutionStatus=best.solution_status,sourceStamp=best.stamp_sec))
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,default=ROOT/'output/receiver_synchronized_inputs')
+    parser.add_argument('--output',type=Path,default=ROOT/'data/processed/Missisipi/receiver_synchronized_inputs')
     out=parser.parse_args().output;out.mkdir(parents=True,exist_ok=True)
     result.to_csv(out/'bestpos.csv',index=False)
     metadata=dict(source='/novatel/oem7/bestpos',samples=len(time),medianRateHz=float(1/np.median(np.diff(time))),

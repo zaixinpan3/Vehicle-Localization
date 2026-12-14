@@ -38,6 +38,6 @@ function model=smallForest()
         'right',[3;0;0],'value',[0;.2;.8],'leaf',[false;true;true]);
 end
 function [frame,root]=recordedFrame(testCase,index)
-    root=setupVehicleLocalization();file=fullfile(root,'data','raw','MissisipiPointClouds.mat');
+    root=setupVehicleLocalization();file=fullfile(root,'data','processed','MissisipiPointClouds.mat');
     testCase.assumeTrue(isfile(file));frame=loadPointCloudFrame(file,index);
 end
