@@ -80,6 +80,12 @@ function estimate=integrate(data,cfg,lateral,L,window)
     linearOutput(1:3,:)=poseJacobian;
     linearOutput(4,8)=1;
     T=continuous.toPhysical;theta=continuous.theta;P=continuous.P;
+    mode="endpoint"; % Preserve the behavior of configurations predating secants.
+    if isfield(cfg,'lidarAnnealing'),mode=string(cfg.lidarAnnealing);end
+    validateattributes(mode,{'string'},{'scalar'});
+    mustBeMember(mode,["secant","localSecant","endpoint"]);
+    mapGain=P\poseJacobian.';
+    poseGain=poseJacobian*T*mapGain;
     scaledHeadingDrift=zeros(stateCount);scaledHeadingDrift(7,8)=theta;
     design=struct('kind',"nominal-fusion-joint-implicit",'continuousDesign',continuous, ...
         'lidarMatched',lidarInjection,'lidarJumpCertificate',"Implicit locally affine fixed-metric contraction", ...
@@ -150,10 +156,13 @@ function estimate=integrate(data,cfg,lateral,L,window)
                 timer=tic;
                 [measurement,native,heat]=L.evaluate(k,mapPose);
                 if dt>0 && ~isempty(measurement.sharedClasses)
-                    % Eliminate the motion and GNSS rows once for all scales.
-                    response=(eye(stateCount)+dt*B)\(dt*(P\poseJacobian.'));
+                    % The secant metric uses C*L, independent of the sampled response.
+                    mobility=[];
+                    if mode~="secant"
+                        mobility=poseJacobian*T*((eye(stateCount)+dt*B)\(dt*mapGain));
+                    end
                     [measurement,anchor,trace]=observerInternal.annealQuery( ...
-                        measurement,native,heat,anchor,poseJacobian*T*response,poseJacobian*T);
+                        measurement,native,heat,anchor,mobility,poseJacobian*T,poseGain,mode);
                     mapPose=measurement.linearizationPose;
                     overlapDiagnostics.annealing{k}=trace;
                 end
@@ -174,10 +183,16 @@ function estimate=integrate(data,cfg,lateral,L,window)
             end
         end
         if L.valid(k)
+            % Keep the raw cost gradient in the overlap diagnostics.
+            projected=isfield(measurement,'secantCorrection');
+            if projected
+                measurement.gradient=measurement.gradient-measurement.secantCorrection;
+            end
             [lidarStep,audit,lidarLoss]=localizationSupport.computeLidarMatchedCorrection(measurement,mapPose,poseJacobian, ...
                 lidarInjection,StepSize=dt,Discretization="implicit");
             assert(audit.jumpNonexpansive,'VehicleLocalization:LidarJumpCertificateFailed', ...
                 'The numerical LiDAR jump failed its fixed-metric energy check.');
+            if projected,audit.representation="secantProjectedGradient";end
             lidarAudits{k}=audit;poseGrams(:,:,k)=audit.gram.matrix;
             S=audit.gram.matrix;poseGramDenominator(k)=audit.gram.denominator;
             gramBounds(k,:)=[min(eig(S(1:2,1:2))),S(3,3),norm(S(1:2,3))]/poseGramDenominator(k);
@@ -185,7 +200,7 @@ function estimate=integrate(data,cfg,lateral,L,window)
             for name=string(fieldnames(support)).'
                 lidarPoseSupport.(name)(k)=support.(name);
             end
-            lidarPoseSupport.correctionApplied(k)=support.rank>0 && dt>0;
+            lidarPoseSupport.correctionApplied(k)=(support.rank>0 || projected) && dt>0;
             lidarStrength(k)=audit.gram.minimumEigenvalue;
         end
         % The native map model is centered at the selected query. Its affine
@@ -246,7 +261,7 @@ function estimate=integrate(data,cfg,lateral,L,window)
         'bodyVelocityValid',nnz(velocityValid),'bodyAccelerationValid',nnz(accelerationValid)), ...
         'localizationUpdates',n-1, ...
         'nominalOutputRateHz',1/median(diff(t)),'referenceUsed',false, ...
-        'lidarChannel',L.name, ...
+        'lidarChannel',L.name,'lidarAnnealing',mode, ...
         'lidarOverlap',overlapDiagnostics, ...
         'lidarPoseSupport',lidarPoseSupport, ...
         'motionOutputValidity',struct('bodyVelocity',velocityValid, ...

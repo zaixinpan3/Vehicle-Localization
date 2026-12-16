@@ -32,13 +32,18 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % Low-speed wheel/gyro packets enter through the same motion innovations.
 % LiDAR remains available without velocity aiding, including at standstill.
 % The map score averages scan-under-map log scores across shared semantic classes.
-% diagnostics.lidarMatched{k}.poseAscent is the positive score gradient.
+% cfg.lidarAnnealing selects "endpoint" (default) for endpoint comparison,
+% "secant" for direct proposals or "localSecant" for implicit proposals.
+% diagnostics.lidarOverlap.gradient is the raw negative score gradient.
+% diagnostics.lidarMatched{k}.poseAscent includes any secant correction.
 % Each scan uses a single coarse-to-fine Gaussian continuation. All scales
 % share one prediction and one crop. Only the native score updates the state.
 % InformationWindow > 0 (s) reports transported pose information and actual
 % motion coverage on trailing windows. This diagnostic does not change the observer.
 % diagnostics.poseGram is the native center precision at the final query.
-% diagnostics.lidarOverlap.annealing records scales and native endpoint scores.
+% diagnostics.lidarOverlap.annealing records scales and endpoint scores
+% or the secant candidate, actual and predicted gains, and correction.
+% For secants, accepted indicates an active projection, not just a better score.
 % seedIndex 0 retains the onboard query. Indices 1, 2 and 3 identify the
 % refined prediction, semantic centroid fit and covariance axis fit.
 % diagnostics.lidarIncrement is the physical state increment attributable to

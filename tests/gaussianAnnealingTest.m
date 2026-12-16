@@ -1,4 +1,7 @@
 classdef gaussianAnnealingTest < matlab.unittest.TestCase
+    properties (TestParameter)
+        rule={"endpoint","secant","localSecant"}
+    end
     methods (TestClassSetup)
         function paths(tc)
             root=fileparts(fileparts(mfilename('fullpath')));
@@ -57,7 +60,7 @@ classdef gaussianAnnealingTest < matlab.unittest.TestCase
         function endpointUsesOneNativeUpdate(tc)
             [map,scan,truth]=scene();
             start=truth+[3;-2;.45];
-            [r,cfg]=runPair(map,scan,start);
+            [r,cfg]=runPair(map,scan,start,"endpoint");
             d=r.diagnostics.lidarOverlap;
             trace=d.annealing{2};
             [~,native]=localizationSupport.evaluateOverlapGradient(map,scan,start);
@@ -77,28 +80,104 @@ classdef gaussianAnnealingTest < matlab.unittest.TestCase
             expected=(eye(8)+.1*(L*m.gram*C-A))\(.1*L*u);
             tc.verifyEqual(r.internalState(2,:).'-cfg.initialState,expected,AbsTol=1e-9);
         end
-        function noArtificialCorrectionAtIdealAlignment(tc)
+        function directSecantMatchesJointEquation(tc)
             [map,scan,truth]=scene();
-            r=runPair(map,scan,truth);
+            start=truth+[3;-2;.45];
+            [r,cfg]=runPair(map,scan,start,"secant");
+            a=r.diagnostics.lidarOverlap.annealing{2};
+            [m,native]=localizationSupport.evaluateOverlapGradient(map,scan,start);
+            tc.assertTrue(a.accepted);
+            tc.verifyEqual(r.diagnostics.lidarMatched{2}.representation,"secantProjectedGradient");
+            tc.verifyEqual(a.query,start);
+            tc.verifyEqual(a.scoreGain,native(a.candidate).score-m.score,AbsTol=1e-12);
+            d=a.candidate-start;
+            u=r.diagnostics.lidarMatched{2}.poseAscent;
+            tc.verifyEqual(d.'*u,a.scoreGain,AbsTol=1e-11);
+            tc.verifyEqual(r.diagnostics.lidarOverlap.gradient(2,:).',m.gradient);
+            tc.verifyEqual(r.diagnostics.poseGram(:,:,2),m.gram,AbsTol=1e-11);
+            T=diag(cfg.invariantObserver.theta.^[1,2,3,1,2,3,1,2]);
+            C=eye(8);C=C([1 4 7],:);L=T*(cfg.invariantDesign.P\C.');
+            w=(C*L)\d;
+            tc.verifyEqual(u,-m.gradient+w*((a.scoreGain+d.'*m.gradient)/(d.'*w)),AbsTol=1e-11);
+            A=zeros(8);A(7,8)=1;
+            expected=(eye(8)+.1*(L*m.gram*C-A))\(.1*L*u);
+            tc.verifyEqual(r.internalState(2,:).'-cfg.initialState,expected,AbsTol=1e-9);
+        end
+        function satisfiedSecantPreservesGradient(tc)
+            [map,scan,truth]=scene();
+            start=truth+[.01;-.01;.001];
+            r=runPair(map,scan,start,"secant");
+            a=r.diagnostics.lidarOverlap.annealing{2};
+            tc.verifyGreaterThan(a.scoreGain,0);
+            tc.verifyGreaterThanOrEqual(a.predictedGain,a.scoreGain);
+            tc.verifyFalse(a.accepted);
+            tc.verifyEqual(r.diagnostics.lidarMatched{2}.poseAscent, ...
+                -r.diagnostics.lidarOverlap.gradient(2,:).');
+        end
+        function localCandidateStaysOnPredictionBranch(tc)
+            [map,scan,truth]=scene();
+            start=truth+[3;-2;2*pi+.45];
+            r=runPair(map,scan,start,"localSecant");
+            a=r.diagnostics.lidarOverlap.annealing{2};
+            tc.verifyLessThanOrEqual(abs(a.candidate(3)-start(3)),pi);
+            tc.verifyGreaterThan(a.scoreGain,0);
+            tc.verifyGreaterThanOrEqual((a.candidate-start).'* ...
+                r.diagnostics.lidarMatched{2}.poseAscent,a.scoreGain-1e-11);
+        end
+        function alternatePeakCanReverseHeadingFeedback(tc)
+            % A pi-periodic field exposes the limit of score-only selection.
+            origin=[0;0;.1]; opposite=[0;0;pi];
+            native=@(q)struct('score',1+cos(2*q(3)),'available',true, ...
+                'linearizationPose',q,'gradient',[0;0;2*sin(2*q(3))]);
+            heat=struct('seed',opposite,'axisSeed',origin,'widths',[]);
+            m=native(origin);
+            [~,~,a]=observerInternal.annealQuery(m,native,heat,zeros(3,1),eye(3),eye(3),eye(3),"secant");
+            tc.verifyTrue(a.accepted);
+            tc.verifyGreaterThan(a.correction(3)-m.gradient(3),0);
+            tc.verifyEqual((a.candidate-origin).'*(a.correction-m.gradient),a.scoreGain,AbsTol=1e-14);
+        end
+        function worseScoreCannotForceProjection(tc)
+            origin=zeros(3,1);
+            native=@(q)struct('score',2-q(1),'available',true, ...
+                'linearizationPose',q,'gradient',[1;0;0]);
+            heat=struct('seed',[1;0;0],'axisSeed',origin,'widths',[]);
+            m=native(origin);
+            [out,~,a]=observerInternal.annealQuery(m,native,heat,origin,[],eye(3),eye(3),"secant");
+            tc.verifyEqual(out,m);
+            tc.verifyFalse(a.accepted);
+            tc.verifyEqual(a.candidate,origin);
+        end
+        function wrappedDisplacementUsesShortArc(tc)
+            origin=[0;0;pi-.02];
+            native=@(q)struct('score',double(q(3)>pi),'available',true, ...
+                'linearizationPose',q,'gradient',zeros(3,1));
+            heat=struct('seed',[0;0;-pi+.03],'axisSeed',origin,'widths',[]);
+            [~,~,a]=observerInternal.annealQuery(native(origin),native,heat,origin,[],eye(3),eye(3),"secant");
+            tc.verifyEqual(a.candidate-origin,[0;0;.05],AbsTol=1e-14);
+            tc.verifyEqual(a.correction,[0;0;20],AbsTol=1e-11);
+        end
+        function noArtificialCorrectionAtIdealAlignment(tc,rule)
+            [map,scan,truth]=scene();
+            r=runPair(map,scan,truth,rule);
             tc.verifyEqual(r.pose(2,:).',truth,AbsTol=1e-11);
             tc.verifyEmpty(r.diagnostics.lidarOverlap.annealing{1});
         end
-        function preservedPredictionWinsAnExactTie(tc)
+        function preservedPredictionWinsAnExactTie(tc,rule)
             [map,scan,~]=scene();
             point=scan.components;
             point.mean=zeros(4,2);
             point.covariance=repmat(eye(2),1,1,4);
             map.components=point;scan.components=point;
-            r=runPair(map,scan,zeros(3,1));
+            r=runPair(map,scan,zeros(3,1),rule);
             audit=r.diagnostics.lidarOverlap.annealing{2};
             tc.verifyFalse(audit.accepted);
             tc.verifyEqual(audit.widths,[Inf,0]);
             tc.verifyEqual(r.internalState,zeros(2,8));
         end
-        function noSharedClassesWithdrawMapFeedback(tc)
+        function noSharedClassesWithdrawMapFeedback(tc,rule)
             [map,scan,truth]=scene();
             scan.components.semanticName(:)="other";
-            r=runPair(map,scan,truth);
+            r=runPair(map,scan,truth,rule);
             tc.verifyEmpty(r.diagnostics.lidarOverlap.annealing{2});
             tc.verifyFalse(any(r.diagnostics.lidarValid));
             tc.verifyEqual(r.diagnostics.lidarIncrement,zeros(2,8));
@@ -106,8 +185,9 @@ classdef gaussianAnnealingTest < matlab.unittest.TestCase
     end
 end
 
-function [r,cfg]=runPair(map,scan,q)
+function [r,cfg]=runPair(map,scan,q,mode)
     [~,cfg]=analyticalObserverDesign();
+    cfg.lidarAnnealing=mode;
     cfg.initialState=zeros(8,1);cfg.initialState([1 4 7])=q;
     t=[0;.1];z=zeros(2,1);
     data.highRate=struct('time',t,'longitudinalSpeed',z,'longitudinalAcceleration',z, ...

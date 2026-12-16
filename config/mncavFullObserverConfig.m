@@ -8,7 +8,9 @@ function cfg=mncavFullObserverConfig(options)
         options.Theta (1,1) double {mustBeReal,mustBeFinite,mustBePositive}
     end
     here=fileparts(mfilename('fullpath'));
-    cfg=struct('kind',"mncav-annealed-calibrated-log-joint-implicit-v18",'maximumBodyYawRate',.4,'initialState',[]);
+    cfg=struct('kind',"mncav-annealed-calibrated-log-joint-implicit-v19",'maximumBodyYawRate',.4,'initialState',[]);
+    % Select the LiDAR rule once per run. All modes share the same gains.
+    cfg.lidarAnnealing="endpoint";
     cfg.synchronization=struct('gnssMaximumBracket',.15,'motionMaximumBracket',.025);
     receiver=jsondecode(fileread(fullfile(here,'mncavGnssHeading.json')));
     cfg.gnss=struct('positionStdM',receiver.positionErrorScaleM,'headingErrorScaleRad',receiver.headingErrorScaleRad, ...

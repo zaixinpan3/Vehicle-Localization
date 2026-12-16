@@ -1,4 +1,4 @@
-function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C)
+function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,poseGain,mode)
 % A partial view can displace class centroids. Transport the prediction,
 % centroid fit and axis fit through one frozen Gaussian scale space.
     origin=packet.linearizationPose;
@@ -13,6 +13,40 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C)
     end
     angle=q(3,:)-origin(3);
     q(3,:)=origin(3)+atan2(sin(angle),cos(angle));
+
+    if mode~="endpoint"
+        % All scores use the original crop. Only the candidate displacement
+        % enters the projection. Keep the native Gram and the onboard anchor.
+        anchor=prior;
+        best=packet.score;candidate=origin;selected=0;
+        for j=1:size(q,2)
+            pose=q(:,j);
+            if mode=="localSecant"
+                pose=endpoint(native(pose));
+                yaw=pose(3)-origin(3);
+                pose(3)=origin(3)+atan2(sin(yaw),cos(yaw));
+            end
+            m=native(pose);
+            if m.available && m.score>best
+                best=m.score;candidate=pose;selected=indices(j);
+            end
+        end
+        d=candidate-origin;
+        gap=best-packet.score;
+        predicted=-d.'*packet.gradient;
+        correction=zeros(3,1);
+        % Scores within roundoff are indistinguishable near alignment.
+        if gap>eps(best) && gap>predicted && any(d)
+            direction=poseGain\d;
+            correction=((gap-predicted)/(d.'*direction))*direction;
+            packet.secantCorrection=correction;
+            packet.available=true;
+        end
+        trace=struct('widths',[Inf,heat.widths,0],'query',origin, ...
+            'candidate',candidate,'seedIndex',selected,'scoreGain',gap, ...
+            'predictedGain',predicted,'correction',correction,'accepted',any(correction));
+        return
+    end
 
     % Project each proposal through the implicit response before using it
     % as a query. This keeps each final linearization within O(dt) of origin.
