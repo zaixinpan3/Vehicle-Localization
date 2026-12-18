@@ -1,4 +1,7 @@
 classdef gaussianAnnealingTest < matlab.unittest.TestCase
+    properties (TestParameter)
+        poseChannel=struct('positionOnly',[true false],'headingOnly',[false true])
+    end
     methods (TestClassSetup)
         function paths(tc)
             root=fileparts(fileparts(mfilename('fullpath')));
@@ -77,6 +80,43 @@ classdef gaussianAnnealingTest < matlab.unittest.TestCase
             expected=(eye(8)+.1*(L*m.gram*C-A))\(.1*L*u);
             tc.verifyEqual(r.internalState(2,:).'-cfg.initialState,expected,AbsTol=1e-9);
         end
+        function eitherPoseChannelCanRejectAWrongPeak(tc,poseChannel)
+            [map,scan,peak]=scene();
+            target=peak+[3;-2;.45];
+            free=runPair(map,scan,target);
+            held=runPair(map,scan,target,target,repmat(poseChannel,2,1));
+            local=held.diagnostics.lidarOverlap.annealing{2};
+            tc.verifyTrue(free.diagnostics.lidarOverlap.annealing{2}.accepted);
+            tc.verifyLessThan(norm(free.pose(2,1:2).'-peak(1:2)),.1);
+            tc.verifyLessThan(abs(free.pose(2,3)-peak(3)),deg2rad(.5));
+            tc.verifyFalse(local.accepted);
+            tc.verifyEqual(held.pose(2,:).',local.initialEndpoint,AbsTol=1e-10);
+            tc.verifyEqual(local.refinedEndpointScore,local.initialEndpointScore,AbsTol=1e-12);
+        end
+        function strongerMatchCanImproveBothPoseResiduals(tc)
+            [map,scan,truth]=scene();
+            r=runPair(map,scan,truth+[3;-2;.45],truth,true(2,2));
+            w=r.diagnostics.lidarOverlap.annealing{2};
+            before=w.initialEndpoint-truth;
+            after=r.pose(2,:).'-truth;
+            tc.verifyTrue(w.accepted);
+            tc.verifyGreaterThan(w.refinedEndpointScore,w.initialEndpointScore);
+            tc.verifyLessThan(norm(after(1:2)),norm(before(1:2)));
+            tc.verifyLessThan(abs(after(3)),abs(before(3)));
+        end
+        function poseConstraintsFollowTheCurrentPacket(tc)
+            [map,scan,peak]=scene();
+            target=peak+[3;-2;.45];
+            valid=[true;true;false;true];
+            r=runPair(map,scan,target,target,[valid valid]);
+            w=r.diagnostics.lidarOverlap.annealing;
+            tc.verifyFalse(w{2}.accepted);
+            tc.verifyTrue(w{3}.accepted);
+            tc.verifyLessThan(norm(r.pose(3,1:2).'-peak(1:2)),.1);
+            tc.verifyLessThan(abs(r.pose(3,3)-peak(3)),deg2rad(.5));
+            tc.verifyFalse(w{4}.accepted);
+            tc.verifyEqual(r.pose(4,:).',w{4}.initialEndpoint,AbsTol=1e-10);
+        end
         function noArtificialCorrectionAtIdealAlignment(tc)
             [map,scan,truth]=scene();
             r=runPair(map,scan,truth);
@@ -106,14 +146,21 @@ classdef gaussianAnnealingTest < matlab.unittest.TestCase
     end
 end
 
-function [r,cfg]=runPair(map,scan,q)
+function [r,cfg]=runPair(map,scan,q,target,valid)
     [~,cfg]=analyticalObserverDesign();
     cfg.initialState=zeros(8,1);cfg.initialState([1 4 7])=q;
-    t=[0;.1];z=zeros(2,1);
+    if nargin<5,valid=false(2,2);end
+    n=size(valid,1);t=(0:n-1)'*.1;z=zeros(n,1);
     data.highRate=struct('time',t,'longitudinalSpeed',z,'longitudinalAcceleration',z, ...
-        'lateralAcceleration',z,'bodyVelocityValid',false(2,1),'bodyAccelerationValid',false(2,1));
+        'lateralAcceleration',z,'bodyVelocityValid',false(n,1),'bodyAccelerationValid',false(n,1));
     lat=struct('time',t,'lateralVelocity',z);
-    data.lidarOverlap=struct('map',map,'sources',{{scan;scan}});
+    data.lidarOverlap=struct('map',map,'sources',{repmat({scan},n,1)});
+    if nargin==5
+        R=[cos(target(3)),-sin(target(3));sin(target(3)),cos(target(3))];
+        antenna=target(1:2)+R*cfg.gnss.outputPoint.bodyOffset(:);
+        data.gnss=struct('time',t,'position',repmat(antenna.',n,1),'valid',valid(:,1),'delay',0);
+        data.gnssHeading=struct('time',t,'heading',repmat(target(3),n,1),'valid',valid(:,2),'delay',0);
+    end
     r=runFullLocalizationObserver(data,cfg,LateralInputs=lat);
 end
 

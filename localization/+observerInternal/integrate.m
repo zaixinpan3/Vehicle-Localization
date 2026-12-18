@@ -132,9 +132,9 @@ function estimate=integrate(data,cfg,lateral,L,window)
             observation(4)=upstreamRate(k);rateInnovation(k)=upstreamRate(k)-x(8);
         end
         rows=[G.valid(k),G.valid(k),angularValid(k),rateValid(k)];
-        Cg=linearOutput(rows,:);observation=observation(rows);
+        Cg=linearOutput(rows,:);
         Kg=continuous.linearOutputGain(:,rows);
-        linearResidual=observation-Cg*x;
+        linearResidual=observation(rows)-Cg*x;
         packet=localizationSupport.measurements(speed,vy,h.longitudinalAcceleration(k), ...
             h.lateralAcceleration(k),velocityRows(k,:),accelerationRows(k,:),cfg);
         [Q,motionResidual,motionAudit]=localizationSupport.linearizeMotion(x,packet,continuous,cfg);
@@ -153,7 +153,8 @@ function estimate=integrate(data,cfg,lateral,L,window)
                     % Eliminate the motion and GNSS rows once for all scales.
                     response=(eye(stateCount)+dt*B)\(dt*(P\poseJacobian.'));
                     [measurement,anchor,trace]=observerInternal.annealQuery( ...
-                        measurement,native,heat,anchor,poseJacobian*T*response,poseJacobian*T);
+                        measurement,native,heat,anchor,poseJacobian*T*response,poseJacobian*T, ...
+                        observation(1:3),[G.valid(k),angularValid(k)]);
                     mapPose=measurement.linearizationPose;
                     overlapDiagnostics.annealing{k}=trace;
                 end

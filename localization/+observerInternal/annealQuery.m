@@ -1,4 +1,4 @@
-function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C)
+function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,poseTarget,available)
 % A partial view can displace class centroids. Transport the prediction,
 % centroid fit and axis fit through one frozen Gaussian scale space.
     origin=packet.linearizationPose;
@@ -17,12 +17,15 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C)
     % Project each proposal through the implicit response before using it
     % as a query. This keeps each final linearization within O(dt) of origin.
     first=native(endpoint(packet));
+    % Every proposal must preserve the local endpoint's fit to each active
+    % pose observation. The same reference applies to all three starts.
+    limit=residual(first.linearizationPose);
     best=first.score;
     selected=0;
     for j=1:size(q,2)
         proposal=native(endpoint(native(q(:,j))));
         last=native(endpoint(proposal));
-        if proposal.available && last.score>best
+        if proposal.available && last.score>best && all(residual(last.linearizationPose)<=limit)
             best=last.score;
             packet=proposal;
             selected=indices(j);
@@ -34,7 +37,13 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C)
     anchor=prior+C.'*((C*C.')\shift);
     trace=struct('widths',[Inf,heat.widths,0],'initialEndpointScore',first.score, ...
         'refinedEndpointScore',best,'accepted',selected~=0,'seedIndex',selected, ...
-        'query',packet.linearizationPose);
+        'initialEndpoint',first.linearizationPose,'query',packet.linearizationPose);
+
+    function r=residual(pose)
+        d=pose-poseTarget;
+        r=[norm(d(1:2)),abs(atan2(sin(d(3)),cos(d(3))))];
+        r=r(available);
+    end
 
     function pose=endpoint(m)
         F=m.gram;

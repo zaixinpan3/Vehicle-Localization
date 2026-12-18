@@ -38,7 +38,12 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % InformationWindow > 0 (s) reports transported pose information and actual
 % motion coverage on trailing windows. This diagnostic does not change the observer.
 % diagnostics.poseGram is the native center precision at the final query.
-% diagnostics.lidarOverlap.annealing records scales and native endpoint scores.
+% A higher native score can replace the local endpoint only if neither
+% available pose residual grows (lever-arm corrected position and short-arc
+% heading, using the same targets as the joint update). With neither
+% observation, the native score alone selects the endpoint.
+% diagnostics.lidarOverlap.annealing records scales, the local endpoint
+% (initialEndpoint) and the native endpoint scores.
 % seedIndex 0 retains the onboard query. Indices 1, 2 and 3 identify the
 % refined prediction, semantic centroid fit and covariance axis fit.
 % diagnostics.lidarIncrement is the physical state increment attributable to
