@@ -6,7 +6,6 @@ function report = evaluateRepeatedObservationMap(dataRoot, outputFolder, frameIn
     if nargin<1 || strlength(string(dataRoot))==0, dataRoot=fullfile(root,'data'); end
     if nargin<3, frameIndices=260:289; end
     cfg=featureMapBuildConfig(); cfg.logEnabled=false;
-    cfg.featureNames=["curb","pole","trafficSign"];
     poses=readFramePoseTable(fullfile(dataRoot,cfg.poseMatchCsvPath),frameIndices);
     perception=perceptionConfig("Mississippi","offline");
     perception.featureNames=cfg.featureNames;

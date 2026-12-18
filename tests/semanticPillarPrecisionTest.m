@@ -20,7 +20,7 @@ classdef semanticPillarPrecisionTest < matlab.unittest.TestCase
         function standaloneChannelsRetainTheSamePrecisionDecision(testCase)
             frame=recordedFrame(testCase,'downTownPointClouds.mat',200);
             cfg=perceptionConfig('Downtown');all=perceiveFrame(frame,cfg);
-            for name=["curb","trafficSign","facade","pole"]
+            for name=all.featureNames
                 cfg.featureNames=name;single=perceiveFrame(frame,cfg);
                 testCase.verifyEqual(single.candidates.pillarIndices{1}, ...
                     all.candidates.pillarIndices{all.candidates.semanticNames==name});

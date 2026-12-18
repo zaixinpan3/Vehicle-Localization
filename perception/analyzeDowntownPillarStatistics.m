@@ -53,7 +53,7 @@ function result=analyzeDowntownPillarStatistics(pillars,cfg,cloudCfg,groundConte
             covariance(:,6)>=gates.poleMinimumHeightStd^2;
         poleEvidence(ids)=verticalFraction.*height./(height+1);
     end
-    if any(ismember(string(cloudCfg.semanticNames),["facade","pole"]))
+    if any(string(cloudCfg.semanticNames)=="facade")
         facadeMask(ids)=stats.count>=gates.facadeMinimumPoints & height>=gates.facadeMinimumHeight;
         lineScore=reshape(double(maps.lineScore(ids)),[],1);
         facadeEvidence(ids)=height./(height+2).*max(lineScore,0.1);

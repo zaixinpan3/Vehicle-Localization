@@ -63,14 +63,11 @@ function context=prepareRefinement(context,cfg,candidates,groundPoint)
     end
     surface=struct();zReference=0;
     if ~isempty(grid.points),zReference=min(grid.points(:,3));end
-    if any(ismember(names,["facade","pole"]))
+    if any(names=="facade")
         surfaceCfg=cfg.facadeSurface;
         surfaceCfg.trafficSignIntensityThreshold=cfg.offGroundFeatures.trafficSignIntensityThreshold;
-        envelope=context.offGround.facadeCellMask;
-        if any(names=="facade")
-            g=off.pillarGeometry;
-            envelope=candidateEnvelope(candidates,"facade",g.origin,g.cellSize,g.mapSize);
-        end
+        g=off.pillarGeometry;
+        envelope=candidateEnvelope(candidates,"facade",g.origin,g.cellSize,g.mapSize);
         if isfield(context.offGround,'facadeSeedCells')
             envelope=context.offGround.facadeSeedCells;
         end
@@ -84,6 +81,10 @@ function context=prepareRefinement(context,cfg,candidates,groundPoint)
         end
         surface=detectFacadeSurfaces(off,zReference,surfaceCfg,envelope,support);
         context.facadeSurface=surface;
+    elseif any(names=="pole")
+        % Without a facade channel there are no wall seeds or plane inliers to exclude.
+        surface.seedLineMap=false(off.pillarGeometry.mapSize);
+        surface.pointLineIds=zeros(numel(off.pointIndices),1);
     end
     context.downtownStructure=struct();
     if any(ismember(names,["pole","trafficSign"]))

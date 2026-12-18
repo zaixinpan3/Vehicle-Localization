@@ -27,7 +27,7 @@ function [ground,offGround]=classifyDowntownPillarStatistics(ground,offGround,na
             gate=filterDowntownPoleDistribution(offGround.columnMaps,cfg.poleDistributionGate);
             offGround.poleCellMask=offGround.poleCellMask & gate;
         end
-        for name=["pole","facade"]
+        for name=reshape(names(ismember(names,["pole","facade"])),1,[])
             halo=cfg.structuralHaloMeters;
             if name=="facade",halo=cfg.facadeHaloMeters;end
             radius=ceil(halo/cfg.spacing);

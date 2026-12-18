@@ -27,15 +27,13 @@ function cfg = perceptionConfig(dataset, executionMode)
     cfg.curbBoundary = curbBoundaryGeometryConfig();
     cloud = coarseSemanticProbabilityCloudConfig(cfg.voxel);
     cfg.coarseProbabilityCloud = rmfield(cloud,"semanticNames");
-    cfg.featureNames = ["curb","pole","facade"];
+    cfg.featureNames = cloud.semanticNames;
     cfg.frameCalibration = lidarFrameCalibrationConfig();
     cfg.offGroundFeatures.trafficSignIntensityThreshold = 1600;
     switch dataset
-        case "downtown"
-            cfg.featureNames = cloud.semanticNames;
         case "mississippi"
             cfg.frameCalibration = lidarFrameCalibrationConfig(dataset);
-            cfg.featureNames = cloud.semanticNames;
+            cfg.featureNames = ["curb","pole"];
             cfg.offGroundFeatures.trafficSignIntensityThreshold = 1800;
             cfg.downtownStructure.exposedShaftMinimumPoints = 16;
         case "carla"

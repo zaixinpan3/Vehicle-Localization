@@ -13,14 +13,17 @@ classdef structuralSemanticPerceptionTest < matlab.unittest.TestCase
         end
     end
     methods (Test)
-        function profilesKeepAllChannelsWithDatasetFacadeSwitch(testCase)
-            suburban=perceptionConfig(); urban=perceptionConfig("Downtown");
-            testCase.verifyFalse(any(suburban.featureNames=="facade"));
-            testCase.verifyTrue(any(urban.featureNames=="facade"));
-            testCase.verifyEqual(urban.featureNames, ...
-                ["curb","pole","facade","trafficSign"]);
+        function profilesSelectRouteChannels(testCase)
+            for mode=["coarseProbabilityCloud","offline"]
+                suburban=perceptionConfig("Missisipi",mode);
+                urban=perceptionConfig("Downtown",mode);
+                testCase.verifyEqual(suburban.featureNames,["curb","pole"]);
+                testCase.verifyEqual(urban.featureNames,["curb","pole","facade"]);
+            end
             mapCfg=featureMapBuildConfig();
-            testCase.verifyTrue(any(mapCfg.featureNames=="trafficSign"));
+            protocol=downtownReferenceReplayConfig();
+            testCase.verifyEqual(mapCfg.featureNames,suburban.featureNames);
+            testCase.verifyEqual(protocol.featureNames,urban.featureNames);
         end
         function singleBrightReturnPublishesNoCoarseSign(testCase)
             [frame,cfg,~,fineCfg]=signScene();
@@ -89,23 +92,26 @@ classdef structuralSemanticPerceptionTest < matlab.unittest.TestCase
             accepted=validateFacadeCandidatePoints(points,offGround,finePerceptionConfig());
             testCase.verifyFalse(any(accepted));
         end
-        function recordedSignsMatchReferenceAndAllFinePointsHaveCandidates(testCase,dataset,frameIndex)
+        function recordedFinePointsRespectEnabledChannels(testCase,dataset,frameIndex)
             file=fullfile(fileparts(fileparts(mfilename('fullpath'))),'data','processed',dataset+'PointClouds.mat');
             testCase.assumeTrue(isfile(file));
             frame=loadPointCloudFrame(file,frameIndex);
             cfg=perceptionConfig(dataset,"offline");
             fine=perceiveFrame(frame,cfg);
-            reference=expectedFinePerception(dataset,frameIndex);
-            audit=fine.refinement.trafficSign;
-            testCase.verifyEqual(fine.featureMasks.trafficSign,reference.featureMasks.trafficSign);
-            testCase.verifyEqual(audit.evaluatedPointIndices,audit.candidatePointIndices);
-            testCase.verifyEqual(find(fine.featureMasks.trafficSign),sort(audit.candidatePointIndices(audit.accepted)));
-            testCase.verifyTrue(all(ismember(find(reference.featureMasks.facade),facadeAudit(fine).candidatePointIndices)));
-            testCase.verifyEqual(find(fine.featureMasks.facade), ...
-                sort(facadeAudit(fine).candidatePointIndices(facadeAudit(fine).accepted)));
+            testCase.verifyFalse(any(fine.featureMasks.trafficSign));
+            testCase.verifyEqual(fine.candidates.semanticNames,cfg.featureNames(:));
+            for name=cfg.featureNames
+                audit=fine.refinement.(name);
+                testCase.verifyEqual(audit.evaluatedPointIndices,audit.candidatePointIndices);
+                testCase.verifyEqual(find(fine.featureMasks.(name)),sort(audit.candidatePointIndices(audit.accepted)));
+            end
+            if dataset=="Missisipi"
+                testCase.verifyFalse(any(fine.featureMasks.facade));
+                testCase.verifyFalse(isfield(fine.refinement,'facade'));
+            end
         end
         function disabledChannelsStayEmptyInBothProducts(testCase)
-            [frame,~,~,cfg]=signScene(); cfg.featureNames=["curb","pole"];
+            [frame,~,~,cfg]=signScene(); cfg.featureNames=["curb","pole"]; cfg=rmfield(cfg,'facadeSurface');
             p=perceiveFrame(frame,cfg);
             testCase.verifyFalse(any(p.featureMasks.trafficSign|p.featureMasks.facade));
             testCase.verifyFalse(any(ismember(p.probabilityCloud.components.semanticName,["facade","trafficSign"])));
@@ -130,10 +136,10 @@ classdef structuralSemanticPerceptionTest < matlab.unittest.TestCase
             cfg=writeMappingFixture(folder.Folder,file);
             [map,features]=buildFeatureMap(folder.Folder,cfg);
             cloud=temporalMapToProbabilityCloud(map);
-            testCase.verifyTrue(all(ismember(["facade","trafficSign"],features.featureNames)));
-            testCase.verifyTrue(all(ismember(["facade","trafficSign"],unique(cloud.components.semanticName))));
+            testCase.verifyEqual(features.featureNames(:),cfg.featureNames(:));
+            testCase.verifyTrue(any(cloud.components.semanticName=="facade"));
+            testCase.verifyFalse(any(cloud.components.semanticName=="trafficSign"));
             testCase.verifyGreaterThan(features.counts(:,features.featureNames=="facade"),0);
-            testCase.verifyGreaterThan(features.counts(:,features.featureNames=="trafficSign"),0);
         end
         function repeatedObservationMapExportsBothStructuralClassesAndHeight(testCase)
             [points,labels,frames,cfg]=structuralMapScene();
@@ -205,9 +211,5 @@ function cfg=writeMappingFixture(folder,file)
     cfg.frameIndices=1:3; cfg.batchFrameCount=3; cfg.batchFrameStride=3;
     cfg.logEnabled=false;
     perception=perceptionConfig("Downtown"); cfg.featureNames=perception.featureNames;
-end
-
-function audit=facadeAudit(perception)
-    audit=struct('candidatePointIndices',zeros(0,1),'accepted',false(0,1));
-    if isfield(perception.refinement,'facade'), audit=perception.refinement.facade; end
+    cfg.perceptionProfile="Downtown"; cfg.frameCalibration=perception.frameCalibration;
 end

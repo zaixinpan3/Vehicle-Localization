@@ -50,7 +50,7 @@ classdef pipelineRegressionTest < matlab.unittest.TestCase
                     cfg=perceptionConfig(profile,"offline");
                     perception = perceiveFrame(frame, cfg);
                     expected=expectedFinePerception(profile,frameEntry.frameIdx);
-                    for name = string(fieldnames(expected.featureMasks)).'
+                    for name = cfg.featureNames
                         testCase.verifyEqual(perception.featureMasks.(name),expected.featureMasks.(name), ...
                             sprintf("frame %d channel %s",frameEntry.frameIdx,name));
                     end
@@ -64,7 +64,6 @@ classdef pipelineRegressionTest < matlab.unittest.TestCase
             reference = testCase.Reference.map;
             matPath = fullfile(testCase.DataRoot, testCase.Reference.mississippi.matFile);
             cfg = featureMapBuildConfig();
-            cfg.featureNames = ["curb", "pole", "trafficSign"];
             cfg.logEnabled = false;
             cfg.frameIndices = reference.frameIndices;
             perceptionCfg=perceptionConfig("Mississippi","offline");

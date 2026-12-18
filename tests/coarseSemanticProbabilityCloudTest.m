@@ -63,7 +63,7 @@ classdef coarseSemanticProbabilityCloudTest < matlab.unittest.TestCase
             testCase.verifyEqual(cloud.components.numComponents, 0);
             testCase.verifyEmpty(cloud.components.mean);
             testCase.verifyEqual(cloud.semanticNames, ...
-                ["curb"; "pole"; "trafficSign"]);
+                ["curb"; "pole"]);
         end
 
         function coarseProposalsPreserveGroundPerception(testCase)
