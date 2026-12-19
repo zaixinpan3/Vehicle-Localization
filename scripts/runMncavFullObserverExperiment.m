@@ -6,15 +6,17 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
 % BESTPOS is INS aided; scoring uses the corrected same-drive receiver reference.
 % Initialize at the first synchronized scan with valid BESTPOS and HEADING2.
 % Pass an output folder to export the replay and plots.
+% LidarFusion="directional" runs the experimental semantic product.
     arguments
         outputFolder (1,1) string=""
         options.MatchingFolder (1,1) string=""
         options.CoarseSourceFile (1,1) string=""
         options.MapFile (1,1) string=""
         options.FrameCalibration (1,1) struct=struct()
+        options.LidarFusion (1,1) string="mean"
     end
     root=setupVehicleLocalization();
-    overlapConfig=overlapGradientConfig();
+    overlapConfig=overlapGradientConfig(Fusion=options.LidarFusion);
     sensorFolder="data/processed/Missisipi/sensors";
     [prepared,inputMetadata]=prepareMncavMotionInputs(sensorFolder);
     h=prepared.highRate;
@@ -100,6 +102,7 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
         'headingSource',rmfield(receiverHeading,{'time','heading','valid','headingStdRad'}),'inputMetadata',inputMetadata,'synchronization',synchronization, ...
         'evaluation',"corrected same-drive receiver reference on native LiDAR timestamps", ...
         'lidarChannel',"overlapGradient",'overlapFormulation',"scan-calibrated per-observation Gaussian log score", ...
+        'lidarFusion',overlapConfig.fusion, ...
         'currentScanOnlyFrames',nnz(sourceCache.motionSegment(sourceIndex)==0), ...
         'velocityAidingFrames',nnz(lateral.velocityValid),'sourceMap',sourceCache.sourceMap,'sourcePreparationSeconds',sum(sourceCache.seconds), ...
         'gnssInformationAddedToLidar',false,'referencePositionInput',false,'zeroLidarProcessingDelay',true, ...

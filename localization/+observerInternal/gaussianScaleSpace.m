@@ -1,6 +1,7 @@
-function heat=gaussianScaleSpace(fixed,moving,origin,radius)
-% Infinite blur reduces the calibrated log score to a least-squares fit
-% of semantic centroids. All finite scales share the same crop and masses.
+function heat=gaussianScaleSpace(fixed,moving,origin,radius,directional)
+% Both fusion rules use the same centroid and axis proposals.
+% All finite scales share the same crop and masses.
+    if nargin<5,directional=false;end
     heat=struct('seed',origin,'axisSeed',origin,'widths',[],'evaluate',@atScale);
     if isempty(fixed) || isempty(moving),return;end
     names=intersect(fixed.semanticName(fixed.mixtureWeight>0),moving.semanticName(moving.mixtureWeight>0));
@@ -44,7 +45,7 @@ function heat=gaussianScaleSpace(fixed,moving,origin,radius)
         blur=width^2*eye(2);
         m.covariance=m.covariance+blur;
         s.covariance=s.covariance+blur;
-        [packet,evaluate]=observerInternal.scanToMapFeatureScore(m,s,origin,radius,false,pose);
+        [packet,evaluate]=observerInternal.scanToMapFeatureScore(m,s,origin,radius,false,pose,directional);
     end
 end
 

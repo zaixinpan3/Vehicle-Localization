@@ -7,6 +7,77 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
         end
     end
     methods (Test)
+        function curbAndPoleConstrainComplementaryDirections(tc)
+            cloud=directionalScene();
+            cfg=overlapGradientConfig(Fusion="directional");
+            m=localizationSupport.evaluateOverlapGradient(cloud,cloud,zeros(3,1),cfg);
+
+            curb=m.channels(1).coefficient*m.channels(1).gram;
+            pole=m.channels(2).coefficient*m.channels(2).gram;
+            tc.verifyGreaterThan(curb(2,2),9*pole(2,2));
+            tc.verifyGreaterThan(pole(1,1),9*curb(1,1));
+            tc.verifyEqual(m.gram,curb+pole,AbsTol=1e-12);
+        end
+        function singleClassPreservesCalibratedScoreAndGradient(tc)
+            [map,scan]=centeredEllipse();
+            pose=[.2;-.4;.12];
+            cfg=overlapGradientConfig(Fusion="directional");
+            m=localizationSupport.evaluateOverlapGradient(map,scan,pose,cfg);
+            plain=localizationSupport.evaluateOverlapGradient(map,scan,pose);
+
+            tc.verifyEqual(m.score,plain.score,AbsTol=1e-13);
+            tc.verifyEqual(m.gradient,plain.gradient,AbsTol=1e-13);
+            tc.verifyEqual(m.channels.coefficient,1);
+        end
+        function directionalScoreDifferentiatesThroughEveryFactor(tc)
+            [map,scan,truth]=scene();
+            cfg=overlapGradientConfig(Fusion="directional");
+            q=truth.'+[.14;-.15;.06];
+            [m,native,heat]=localizationSupport.evaluateOverlapGradient(map,scan,q,cfg);
+            [wide,blurred]=heat.evaluate(heat.widths(1),q);
+            d=[.4;-.7;.2];h=1e-6;
+
+            tc.verifyEqual((native(q+h*d).score-native(q-h*d).score)/(2*h),-m.gradient.'*d,AbsTol=1e-7);
+            tc.verifyEqual((blurred(q+h*d).score-blurred(q-h*d).score)/(2*h),-wide.gradient.'*d,AbsTol=1e-7);
+        end
+        function directionalGramMatchesIdealCurvature(tc)
+            [map,scan,truth]=scene();
+            cfg=overlapGradientConfig(Fusion="directional");cfg.alignedGeometry=true;
+            q=truth.';
+            [m,native]=localizationSupport.evaluateOverlapGradient(map,scan,q,cfg);
+            d=[.4;-.7;.2];h=1e-6;
+
+            tc.verifyEqual(m.gradient,zeros(3,1),AbsTol=1e-10);
+            tc.verifyEqual(m.gram,m.alignedCurvature,AbsTol=1e-9);
+            tc.verifyEqual((native(q+h*d).gradient-native(q-h*d).gradient)/(2*h),m.gram*d,AbsTol=2e-7);
+        end
+        function isolatedPoleCannotOverruleDenseCurb(tc)
+            scan=directionalScene();map=scan;
+            map.components.mean(2,:)=[0,10];
+            cfg=overlapGradientConfig(Fusion="directional");
+            [local,evaluate]=localizationSupport.evaluateOverlapGradient(map,scan,zeros(3,1),cfg);
+            falsePeak=evaluate([0;10;0]);
+
+            tc.verifyGreaterThan(local.score,falsePeak.score);
+            tc.verifyTrue(local.available);
+            tc.verifyTrue(all(isfinite([local.gradient;local.gram(:)])));
+            tc.verifyEqual(falsePeak.channels(2).coefficient,0);
+            tc.verifyEqual(falsePeak.gradient,zeros(3,1));
+            tc.verifyFalse(falsePeak.available);
+        end
+        function vanishingSupportProducesNoSingularDivision(tc)
+            cloud=directionalScene();
+            cloud.components.mixtureWeight=[.5;.5];
+            cfg=overlapGradientConfig(Fusion="directional");
+            [~,evaluate]=localizationSupport.evaluateOverlapGradient(cloud,cloud,zeros(3,1),cfg);
+            weak=evaluate([0;4;0]);lost=evaluate([0;100;0]);
+
+            tc.verifyGreaterThan(weak.score,0);
+            tc.verifyLessThan(weak.score,1e-50);
+            tc.verifyTrue(all(isfinite([weak.gradient;weak.gram(:)])));
+            tc.verifyFalse(lost.available);
+            tc.verifyEqual([lost.score;lost.gradient;lost.gram(:)],zeros(13,1));
+        end
         function scanToMapScoreMatchesIndependentPairSum(testCase)
             [map,scan,truth]=scene();
             map.components=selectComponents(map.components,1:3);
@@ -274,6 +345,15 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
                 'VehicleLocalization:AmbiguousLidarInput');
         end
     end
+end
+
+function cloud=directionalScene()
+    [~,cloud]=centeredEllipse();
+    c=selectComponents(cloud.components,[1;1]);
+    c.semanticName=["curb";"pole"];
+    c.mixtureWeight=[.85;.15];
+    c.covariance=cat(3,diag([16,.01]),.04*eye(2));
+    cloud.components=c;
 end
 
 function [map,scan]=centeredEllipse()

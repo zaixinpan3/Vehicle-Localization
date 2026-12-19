@@ -31,13 +31,15 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % Optional LateralInputs.velocityValid gates the velocity-dependent innovations.
 % Low-speed wheel/gyro packets enter through the same motion innovations.
 % LiDAR remains available without velocity aiding, including at standstill.
-% The map score averages scan-under-map log scores across shared semantic classes.
+% The map score averages calibrated class scores by default. To evaluate
+% the experimental product and scan-field metric, assign
+% data.lidarOverlap.config = overlapGradientConfig(Fusion="directional").
 % diagnostics.lidarMatched{k}.poseAscent is the positive score gradient.
 % Each scan uses a single coarse-to-fine Gaussian continuation. All scales
 % share one prediction and one crop. Only the native score updates the state.
 % InformationWindow > 0 (s) reports transported pose information and actual
 % motion coverage on trailing windows. This diagnostic does not change the observer.
-% diagnostics.poseGram is the native center precision at the final query.
+% diagnostics.poseGram is the sampled LiDAR metric at the final query.
 % A higher native score can replace the local endpoint only if neither
 % available pose residual grows (lever-arm corrected position and short-arc
 % heading, using the same targets as the joint update). With neither

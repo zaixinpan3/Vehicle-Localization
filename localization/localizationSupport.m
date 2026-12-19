@@ -51,7 +51,7 @@ classdef localizationSupport
 
         function support=lidarPoseSupport(gram,cfg)
         % lidarPoseSupport Local normalized pose support of admitted LiDAR alone.
-        % Inspect the sampled center precision or a supplied residual Gram.
+        % Inspect the sampled LiDAR metric or a supplied residual Gram.
         % A positive yaw diagonal can constrain only a position/yaw combination.
         % Project a PSD factor's yaw column off its translation column space to
         % measure heading after free translation, without Schur subtraction.
@@ -696,9 +696,14 @@ classdef localizationSupport
             timer=tic;
             [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg);
             geometry=isfield(cfg,'alignedGeometry') && cfg.alignedGeometry;
-            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius,geometry);
+            fusion="mean";
+            if isfield(cfg,'fusion'),fusion=string(cfg.fusion);end
+            assert(isscalar(fusion) && ismember(fusion,["mean","directional"]), ...
+                'VehicleLocalization:UnknownLidarFusion','Use overlapGradientConfig to select the fusion rule.');
+            directional=fusion=="directional";
+            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius,geometry,pose,directional);
             if nargout>2
-                heat=observerInternal.gaussianScaleSpace(fixed,moving,pose,cfg.localMapRadius);
+                heat=observerInternal.gaussianScaleSpace(fixed,moving,pose,cfg.localMapRadius,directional);
             end
             packet.seconds=toc(timer);
         end
