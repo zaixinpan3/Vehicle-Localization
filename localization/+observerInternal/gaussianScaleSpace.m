@@ -1,24 +1,24 @@
-function heat=gaussianScaleSpace(fixed,moving,origin,radius,directional)
-% Both fusion rules use the same centroid and axis proposals.
+function heat=gaussianScaleSpace(fixed,moving,origin,radius)
+% Construct the centroid and axis proposals for endpoint selection.
 % All finite scales share the same crop and masses.
-    if nargin<5,directional=false;end
     heat=struct('seed',origin,'axisSeed',origin,'widths',[],'evaluate',@atScale);
     if isempty(fixed) || isempty(moving),return;end
     names=intersect(fixed.semanticName(fixed.mixtureWeight>0),moving.semanticName(moving.mixtureWeight>0));
     if isempty(names),return;end
     X=zeros(2,numel(names));Y=X;moment=0;precision=0;
-    correlation=0;mass=0;
+    correlation=zeros(2,1);mass=0;
     for k=1:numel(names)
         [X(:,k),scanTensor,r,p]=moments(moving,names(k));
         [Y(:,k),mapTensor]=moments(fixed,names(k));
-        correlation=correlation+mapTensor*conj(scanTensor);
-        mass=mass+abs(mapTensor)*abs(scanTensor);
+        correlation=correlation+[mapTensor.'*scanTensor; ...
+            mapTensor(2)*scanTensor(1)-mapTensor(1)*scanTensor(2)];
+        mass=mass+norm(mapTensor)*norm(scanTensor);
         moment=moment+r;precision=precision+p;
     end
     % Centering removes translation. Traceless planar covariance rotates
     % by twice the yaw, so choose the nearer of the two equivalent axes.
-    if abs(correlation)>eps*mass
-        phase=angle(correlation)-2*origin(3);
+    if norm(correlation)>eps*mass
+        phase=atan2(correlation(2),correlation(1))-2*origin(3);
         heat.axisSeed(3)=origin(3)+atan2(sin(phase),cos(phase))/2;
     end
     x=mean(X,2);y=mean(Y,2);
@@ -45,7 +45,7 @@ function heat=gaussianScaleSpace(fixed,moving,origin,radius,directional)
         blur=width^2*eye(2);
         m.covariance=m.covariance+blur;
         s.covariance=s.covariance+blur;
-        [packet,evaluate]=observerInternal.scanToMapFeatureScore(m,s,origin,radius,false,pose,directional);
+        [packet,evaluate]=observerInternal.scanToMapFeatureScore(m,s,origin,radius,false,pose);
     end
 end
 
@@ -55,8 +55,9 @@ function [center,tensor,moment,precision]=moments(cloud,name)
     x=cloud.mean(idx,:);center=x.'*w;
     S=cloud.covariance(:,:,idx);
     a=S(1,1,:);b=S(1,2,:);d=S(2,2,:);
-    z=(x-center.')*[1;1i];
-    tensor=w.'*(z.^2+reshape(a-d+2i*b,[],1));
+    centered=x-center.';
+    tensor=[centered(:,1).^2-centered(:,2).^2+reshape(a-d,[],1), ...
+        2*(centered(:,1).*centered(:,2)+b(:))].'*w;
     if nargout>2
         moment=w.'*sum(x.^2,2);
         precision=w.'*reshape((a+d)./(2*(a.*d-b.^2)),[],1);

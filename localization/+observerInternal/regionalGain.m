@@ -41,12 +41,11 @@ function [region,theta]=regionalGain(cfg,needBoundary,needOperatingGain)
     yalmip('clear');
     P=sdpvar(3,3,'symmetric');t=sdpvar(1);
     powers=sdpvar(4,1);w2=powers(1);w3=powers(2);w4=powers(3);w5=powers(4);
-    partial=double(inputs.allowPartialPlanarBlocks);
     % A positive change of variable t=scale/theta keeps the same cones and
     % prevents ill-conditioned divisions as the physical yaw bound tends to zero.
     ratio=rate/scale;
-    lv=[radius*speed/scale;radius*ratio*partial;0];
-    la=[(radius*acceleration/scale)/scale;0;radius*ratio^2*partial];
+    lv=[radius*speed/scale;radius*ratio;0];
+    la=[(radius*acceleration/scale)/scale;0;radius*ratio^2];
     ell=sdpvar(3,1);
     motion=(w3*(lv*lv.')+w5*(la*la.'))/(2*scale);
     constraints=[P>=0,t>=0,[w2,t;t,1]>=0,[w3,w2;w2,t]>=0, ...

@@ -6,17 +6,15 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
 % BESTPOS is INS aided; scoring uses the corrected same-drive receiver reference.
 % Initialize at the first synchronized scan with valid BESTPOS and HEADING2.
 % Pass an output folder to export the replay and plots.
-% LidarFusion="directional" runs the experimental semantic product.
     arguments
         outputFolder (1,1) string=""
         options.MatchingFolder (1,1) string=""
         options.CoarseSourceFile (1,1) string=""
         options.MapFile (1,1) string=""
         options.FrameCalibration (1,1) struct=struct()
-        options.LidarFusion (1,1) string="mean"
     end
-    root=setupVehicleLocalization();
-    overlapConfig=overlapGradientConfig(Fusion=options.LidarFusion);
+    setupVehicleLocalization();
+    overlapConfig=overlapGradientConfig();
     sensorFolder="data/processed/Missisipi/sensors";
     [prepared,inputMetadata]=prepareMncavMotionInputs(sensorFolder);
     h=prepared.highRate;
@@ -88,7 +86,6 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
     seconds=toc(timer);
     native=readtable('data/processed/Missisipi/receiver_reference/corrected_native_reference.csv');
     reference=interp1(native.time,[native.x,native.y,native.psi],t,'linear');
-    runs={struct('scenario',"both",'estimate',estimate,'seconds',seconds)};
     d=estimate.diagnostics;
     gnssActive=d.gnssPositionValid | d.independentHeadingValid;
     errors=score(estimate.pose,reference);
@@ -101,20 +98,20 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
         'lidarSource',"Measured-motion scan windows and scan-to-map feature gradients", ...
         'headingSource',rmfield(receiverHeading,{'time','heading','valid','headingStdRad'}),'inputMetadata',inputMetadata,'synchronization',synchronization, ...
         'evaluation',"corrected same-drive receiver reference on native LiDAR timestamps", ...
-        'lidarChannel',"overlapGradient",'overlapFormulation',"scan-calibrated per-observation Gaussian log score", ...
-        'lidarFusion',overlapConfig.fusion, ...
+        'lidarChannel',"overlapGradient",'overlapFormulation',"directional product of scan-calibrated Gaussian log scores", ...
         'currentScanOnlyFrames',nnz(sourceCache.motionSegment(sourceIndex)==0), ...
         'velocityAidingFrames',nnz(lateral.velocityValid),'sourceMap',sourceCache.sourceMap,'sourcePreparationSeconds',sum(sourceCache.seconds), ...
         'gnssInformationAddedToLidar',false,'referencePositionInput',false,'zeroLidarProcessingDelay',true, ...
         'offlineSynchronization',true,'gnssOutputPointCalibration',cfg.gnss.outputPoint, ...
         'initialFrame',initialFrame,'initialization',"First synchronized BESTPOS and HEADING2 pose at the calibrated vehicle point, with measured wheel/lateral velocity", ...
         'limitations',"Same-drive map and reference; INS-aided BESTPOS correlated with reference; offline motion reconstruction"), ...
-        'design',runs{1}.estimate.observer,'metrics',metrics);
+        'design',estimate.observer,'metrics',metrics);
     disp(metrics(metrics.population=="full",:));
     if outputFolder == ""
         return
     end
     if ~isfolder(outputFolder),mkdir(outputFolder);end
+    runs={struct('scenario',"both",'estimate',estimate,'seconds',seconds)};
     wheel=prepared.wheelVelocity;
     save(fullfile(outputFolder,'experiment.mat'),'data','lateral','lateralDesign','cfg','runs','reference','wheel','report','bestpos','-v7.3');
     writetable(metrics,fullfile(outputFolder,'metrics.csv'));

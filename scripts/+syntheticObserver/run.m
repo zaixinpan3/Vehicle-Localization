@@ -11,19 +11,22 @@ function estimate=run(data,cfg,options)
     end
     assert(~isfield(data,'lidarOverlap'),'VehicleLocalization:AmbiguousLidarInput','Supply one test source.');
     source=syntheticSource(data.lidar,data.highRate.time(:));
-    lidar=struct('name',"syntheticResidual",'valid',source.valid);
-    if isfield(source,'evaluateResidual')
-        lidar.evaluate=source.evaluateResidual;
-    else
-        lidar.evaluate=@(k,predicted)syntheticResidual(source,k,predicted);
-    end
+    lidar=struct('name',"syntheticQuadratic",'valid',source.valid, ...
+        'evaluate',@(k,pose)quadraticPacket(source,k,pose));
     estimate=observerInternal.integrate(rmfield(data,'lidar'),cfg,options.LateralInputs,lidar);
 end
 
-function measurement=syntheticResidual(source,k,predicted)
-    r=predicted-source.values(k,:).';
-    r(3)=atan2(sin(r(3)),cos(r(3)));
-    measurement=struct('residual',r,'jacobian',eye(3),'weights',source.information(:,:,k),'linearizationPose',predicted);
+function [packet,native,heat]=quadraticPacket(source,k,predicted)
+    native=[];heat=[];
+    if isfield(source,'evaluateGradient')
+        packet=source.evaluateGradient(k,predicted);
+    else
+        r=predicted-source.values(k,:).';
+        r(3)=atan2(sin(r(3)),cos(r(3)));
+        gram=source.information(:,:,k);
+        packet=struct('gradient',gram*r,'gram',gram,'linearizationPose',predicted);
+    end
+    packet.sharedClasses=strings(1,0);
 end
 
 function s=syntheticSource(a,t)
@@ -34,10 +37,10 @@ function s=syntheticSource(a,t)
         all(ismember(a.valid,[0,1])) && size(a.information,1)==3 && size(a.information,2)==3 && size(a.information,3)==n, ...
         'VehicleLocalization:InvalidFullSource','Invalid synchronized source dimensions.');
     s.valid=logical(a.valid(:));s.values=a.pose;s.information=a.information;
-    if isfield(a,'evaluateResidual')
-        assert(isa(a.evaluateResidual,'function_handle'),'VehicleLocalization:InvalidLidarResidual', ...
-            'evaluateResidual must be a function handle.');
-        s.evaluateResidual=a.evaluateResidual;
+    if isfield(a,'evaluateGradient')
+        assert(isa(a.evaluateGradient,'function_handle'),'VehicleLocalization:InvalidLidarGradient', ...
+            'evaluateGradient must be a function handle.');
+        s.evaluateGradient=a.evaluateGradient;
     end
     for k=find(s.valid).'
         I=s.information(:,:,k);

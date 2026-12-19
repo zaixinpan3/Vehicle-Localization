@@ -1,22 +1,11 @@
 function certificate=motionDissipation(design,cfg,options)
 % At the deployed metric, maximize a fixed-gain decay margin for each mask.
-% With no solver options, verify the stored fractions directly from the model.
-    solve=nargin==3;
     z=cfg.invariantObserver;
     masks=logical(dec2bin(0:31,5)-'0');
-    single=[xor(masks(:,1),masks(:,2)),xor(masks(:,3),masks(:,4))];
-    if ~design.inputs.allowPartialPlanarBlocks
-        masks=masks(~any(single,2),:);
-    end
     n=size(masks,1);
-    if solve
-        eta=zeros(n,2);
-        solverCode=nan(n,1);
-        solverObjective=nan(n,1);
-    else
-        eta=design.motionRetention;
-        validateattributes(eta,{'double'},{'real','finite','size',[n,2],'>=',0,'<',1});
-    end
+    eta=zeros(n,2);
+    solverCode=nan(n,1);
+    solverObjective=nan(n,1);
     floor=min(localizationSupport.poseSourceBounds(cfg),[],2);
     speed=[cfg.iss.maximumSpeed/z.theta;cfg.iss.maximumAcceleration/z.theta^2];
     omega=cfg.maximumBodyYawRate/z.theta;
@@ -36,10 +25,6 @@ function certificate=motionDissipation(design,cfg,options)
         else
             budget(2:3)=budget(2:3).*partial;
         end
-        if isfield(design,'motionMaskBudgets')
-            validateattributes(design.motionMaskBudgets,{'double'},{'finite','real','size',[n,3]});
-            budget=design.motionMaskBudgets(k,:).';
-        end
         budgetsValid=budgetsValid && min(eig(diag(budget)-gram))>=-32*eps(max(1,norm(gram)));
         budgets(k,:)=budget.';
         [base,linear,quadratic]=observerInternal.motionPencil(P,design.P(7:8,7:8), ...
@@ -47,7 +32,7 @@ function certificate=motionDissipation(design,cfg,options)
         verify=@(fraction) verifiedMargin(base,linear,quadratic,P(:,3), ...
             mask,partial,speed,z.theta,fraction);
         zeroMargin(k)=verify([0;0]);
-        if solve && any(present)
+        if any(present)
             mirror=find(all(masks(1:k-1,:)==mask([2,1,4,3,5]),2),1);
             if ~isempty(mirror)
                 eta(k,:)=eta(mirror,:);
@@ -72,12 +57,9 @@ function certificate=motionDissipation(design,cfg,options)
     end
     certificate=struct('masks',masks,'retention',eta,'margin',margin, ...
         'zeroPlanarCreditMargin',zeroMargin,'commonMargin',min(margin),'budgets',budgets,'budgetsValid',budgetsValid);
-    if solve
-        % NaN indicates a mask handled analytically. Solver objectives are
-        % numerical estimates. The independent check supplies each margin.
-        certificate.optimization=struct('masks',masks,'solverCode',solverCode, ...
-            'solverObjective',solverObjective);
-    end
+    % Solver objectives are checked against the independent rate certificate.
+    certificate.optimization=struct('masks',masks,'solverCode',solverCode, ...
+        'solverObjective',solverObjective);
 end
 
 function [selected,solverCode,objective]=optimizeFractions(base,linear,quadratic,mask,active,speed, ...

@@ -44,7 +44,7 @@ classdef localizationSupport
                 error('VehicleLocalization:ExternalLidarPose','Provide a map and scan clouds for LiDAR feedback.');
             end
             if isfield(data,'lidarOverlap')
-                assert(~any(isfield(data.lidarOverlap,{'pose','evaluateResidual','gradient','residual'})), ...
+                assert(~any(isfield(data.lidarOverlap,{'pose','evaluateResidual','evaluateGradient','gradient','residual'})), ...
                     'VehicleLocalization:ExternalLidarPose','Provide feature clouds for LiDAR feedback.');
             end
         end
@@ -65,14 +65,13 @@ classdef localizationSupport
                 gram (1,1) struct
                 cfg (1,1) struct
             end
-            denominator=gram.denominator;
             kept=4-gram.rank:3;
             strengths=gram.eigenvalues(kept);threshold=1e-10;
-            active=strengths>threshold*denominator;dimension=nnz(active);
+            active=strengths>threshold;dimension=nnz(active);
             B=diag(sqrt(strengths(active)))*gram.eigenvectors(:,kept(active)).';
             admitted=B.'*B;
             minimumStrength=0;
-            if dimension==3,minimumStrength=min(strengths)/denominator;end
+            if dimension==3,minimumStrength=min(strengths);end
             position=B(:,1:2);heading=B(:,3);
             columnNorm=vecnorm(position,2,1);nonzero=columnNorm>0;
             if any(nonzero)
@@ -85,12 +84,12 @@ classdef localizationSupport
                     heading=heading-Q*(Q.'*heading);
                 end
             end
-            headingStrength=norm(heading)^2/denominator;
+            headingStrength=norm(heading)^2;
             support=struct('rank',dimension,'minimumStrength',minimumStrength, ...
                 'fullPoseSupported',dimension==3,'headingStrengthAfterPosition',headingStrength, ...
                 'headingSupported',headingStrength>threshold, ...
                 'precisionMeetsFloor',dimension==3 ...
-                    && min(eig(admitted-denominator*diag([cfg.iss.minimumPositionStrength*[1,1], ...
+                    && min(eig(admitted-diag([cfg.iss.minimumPositionStrength*[1,1], ...
                         cfg.iss.minimumHeadingStrength])))>=0);
         end
 
@@ -221,6 +220,9 @@ classdef localizationSupport
         function inputs=invariantInputs(cfg)
         % Capture the mathematical inputs used to synthesize and verify the gains.
             z=cfg.invariantObserver;
+            fields={'theta','lambda','margin','solver','mapCurvatureLoss','headingRadiusRad'};
+            assert(isequal(sort(fieldnames(z)),sort(fields.')), ...
+                'VehicleLocalization:StaleInvariantDesign','Regenerate the observer configuration before synthesis.');
             if ~isempty(z.theta)
                 validateattributes(z.theta,{'double'},{'scalar','real','finite','positive'});
             end
@@ -228,118 +230,55 @@ classdef localizationSupport
                 cfg.iss.minimumPositionStrength,cfg.iss.minimumHeadingStrength], ...
                 {'double'},{'real','finite','positive'});
             validateattributes([cfg.iss.maximumSpeed,cfg.iss.maximumAcceleration,cfg.maximumBodyYawRate],{'double'},{'real','finite','nonnegative'});
-            inputs=struct('architecture',"real-endpoints-solved-scale-v6",'theta',z.theta, ...
+            inputs=struct('architecture',"regional-endpoints-v7",'theta',z.theta, ...
                 'lambda',z.lambda,'margin',z.margin,'solver',z.solver, ...
                 'iss',cfg.iss,'bodyYawRateBound',cfg.maximumBodyYawRate);
-            % Stored parameter-only configurations predate regional synthesis.
-            if ~isfield(z,'mapCurvatureLoss') && ~isfield(z,'headingRadiusRad') && ~isfield(z,'allowPartialPlanarBlocks')
-                z.mapCurvatureLoss=0;z.headingRadiusRad=0;z.allowPartialPlanarBlocks=true;
-            end
             validateattributes(z.mapCurvatureLoss,{'double'},{'real','finite','scalar','nonnegative'});
             validateattributes(z.headingRadiusRad,{'double'},{'real','finite','scalar','nonnegative'});
-            validateattributes(z.allowPartialPlanarBlocks,{'logical'},{'scalar'});
-            if isfield(z,'metricObjective')
-                objective=string(z.metricObjective);
-                assert(isscalar(objective) && ismember(objective,["spectralCeiling","regional"]), ...
-                    'VehicleLocalization:UnknownMetricObjective','Unknown metric synthesis objective.');
-                inputs.metricObjective=objective;
-            end
             inputs.mapCurvatureLoss=z.mapCurvatureLoss;
             inputs.headingRadiusRad=z.headingRadiusRad;
-            inputs.allowPartialPlanarBlocks=z.allowPartialPlanarBlocks;
         end
 
         function [design,cfg]=synthesize(cfg)
         % Select the gain scale before recovering the metric at that scale.
-            automatic=isempty(cfg.invariantObserver.theta);
-            if isfield(cfg,'invariantDesign') && isfield(cfg.invariantDesign,'inputs') && ...
-                    isfield(cfg.invariantDesign.inputs,'theta')
-                saved=cfg.invariantDesign;
-                inheritedScale=~isfield(saved,'scaleSelection') || saved.scaleSelection~="specified";
-                automatic=automatic || (inheritedScale && isequal(cfg.invariantObserver.theta,saved.inputs.theta));
-            end
-            selection="specified";
-            if automatic
-                cfg.invariantObserver.theta=[];
-                [~,cfg.invariantObserver.theta]=observerInternal.regionalGain(cfg,false,true);
-                selection="sdp";
-                if cfg.maximumBodyYawRate==0,selection="zero-rate";end
-            end
+            cfg.invariantObserver.theta=[];
+            [~,cfg.invariantObserver.theta]=observerInternal.regionalGain(cfg,false,true);
+            selection="sdp";
+            if cfg.maximumBodyYawRate==0,selection="zero-rate";end
             inputs=localizationSupport.invariantInputs(cfg);
             z=cfg.invariantObserver;
             floors=min(localizationSupport.poseSourceBounds(cfg),[],2);
-            [loss,gram,budget]=observerInternal.directionalLoss(inputs,z.theta);
-            headingLimit=2*floors(3)-inputs.mapCurvatureLoss-z.lambda;
-            assert(2*floors(1)>z.lambda+loss(1) && headingLimit>gram(1,1), ...
-                'VehicleLocalization:InfeasibleInvariantDesign','Regional losses exhaust the position or heading reserve.');
+            gram=regionalMotionGram(inputs);
             options=observerInternal.globalSolverOptions(z.solver);
             yalmip('clear');
-            Y=sdpvar(3,3,'symmetric');t=sdpvar(1);slack=sdpvar(1);
-            rates=unique([0,cfg.maximumBodyYawRate/z.theta]);
-            targetSlack=max(z.margin,z.lambda/2);
-            base=[t>=0,Y(3,3)+t==1,0<=slack,slack<=targetSlack*t,Y>=slack*eye(3)];
-            % Prefer the explicit common bound when it supplies a strict metric.
-            % Near the boundary, recover three budgets jointly with the metric.
-            recovered=false;
-            for allocate=[false,true]
-                scaledBudget=t*budget;
-                constraints=base;
-                if allocate
-                    scaledBudget=sdpvar(3,1);
-                    constraints=[constraints,diag(scaledBudget)>=t*gram];
-                end
-                entry=[t*(2*floors(1)-loss(1)-z.lambda);-t*z.lambda-scaledBudget(2:3)];
-                reserveMatrix=diag([entry;entry]);
-                constraints=[constraints,t*headingLimit-scaledBudget(1)>=slack]; %#ok<AGROW>
-                for x=rates
-                    constraints=[constraints,reserveMatrix-observerInternal.translationDriftForm(Y,x)>=slack*eye(6)]; %#ok<AGROW>
-                end
-                result=optimize(constraints,-slack,options);
-                if ~ismember(result.problem,[0,4]) || ~(value(t)>0),continue;end
-                Pp=value(Y)/value(t);
-                if allocate
-                    budget=value(scaledBudget)/value(t);
-                    if ~all(isfinite(budget)),continue;end
-                    % Cover numerical residual in the solved budget cone.
-                    budget=budget+max(0,-min(eig(diag(budget)-gram)))+32*eps(max(1,norm(budget)));
-                end
-                loss=observerInternal.directionalLoss(inputs,z.theta,budget);
-                headingReserve=headingLimit-budget(1);
-                translationReserve=diag(2*floors(1)*[1;0;0;1;0;0]-loss(1:6)-z.lambda);
-                if ~all(isfinite(Pp),'all') || min(eig(Pp))<=0,continue;end
-                G=cell(size(rates));reserve=headingReserve;
-                for j=1:numel(rates)
-                    G{j}=translationReserve-observerInternal.translationDriftForm(Pp,rates(j));
-                    reserve=min(reserve,min(eig(G{j})));
-                end
-                recovered=reserve>0;
-                if recovered,break;end
+            % Y=t*P and b=t*budget. The unit ceiling makes the common
+            % strict reserve relative to the largest metric eigenvalue.
+            Yp=sdpvar(3,3,'symmetric');Ypsi=sdpvar(2,2,'symmetric');
+            Y=blkdiag(Yp,Yp,Ypsi);
+            t=sdpvar(1);slack=sdpvar(1);b=sdpvar(3,1);
+            I=eye(8);C=I([1,4,7],:);
+            % Leave a relative solver tolerance on the absolute reserve.
+            % Check the requested value on the unscaled matrices below.
+            constraints=[t>=0,slack>=t*(1+1e-4)*z.margin,diag(b)>=t*gram,Y>=slack*I,Y<=I];
+            target=t*(C.'*diag(2*floors-inputs.mapCurvatureLoss)*C-z.lambda*I) ...
+                -diag([0;b(2:3);0;b(2:3);b(1);0]);
+            coupling=localizationSupport.yawCouplingBound(cfg);
+            for rate=unique([0,cfg.maximumBodyYawRate])
+                A=localizationSupport.fusionMatrices(cfg,[rate,rate^2,coupling,0]);
+                constraints=[constraints,target-Y*A-A.'*Y>=slack*I]; %#ok<AGROW>
             end
-            assert(recovered,'VehicleLocalization:InfeasibleInvariantDesign','No strict regional endpoint metric was recovered.');
-            % Reserve half the endpoint and heading slack for the full inequality.
-            shift=z.lambda+reserve/2;
-            q=[Pp(:,3);zeros(3,1)];
-            compliance=0;
-            for j=1:numel(G)
-                compliance=max(compliance,q.'*((G{j}-reserve/2*eye(6))\q));
-            end
-            coupling=localizationSupport.yawCouplingBound(cfg)/z.theta^2;
-            headingSlack=headingReserve-reserve/2;
-            % Reserve half the heading pivot for its first metric diagonal.
-            % The last diagonal minimizes cond(Ppsi) for the chosen a,b.
-            a=headingSlack/2;
-            b=-(shift+a^2/headingSlack+coupling^2*compliance)/2;
-            Ppsi=[a,b;b,a+2*b^2/a];
-            design=struct('P',blkdiag(Pp,Pp,Ppsi),'lambda',z.lambda, ...
+            result=optimize(constraints,-slack,options);
+            assert(ismember(result.problem,[0,4]) && value(t)>0 && value(slack)>0, ...
+                'VehicleLocalization:InfeasibleInvariantDesign','Regional endpoint solve failed: %s.',result.info);
+            budget=value(b)/value(t);
+            % Cover roundoff in the budget cone before checking both endpoints.
+            budget=budget+max(0,-min(eig(diag(budget)-gram)))+32*eps(max(1,norm(budget)));
+            design=struct('P',value(Y)/value(t),'lambda',z.lambda, ...
                 'inputs',inputs,'scaleSelection',selection,'motionBudget',budget,'solverStatus',result.problem,'solverInfo',string(result.info));
             design.verification=localizationSupport.verifyInvariantDesign(design,cfg);
             assert(design.verification.certified,'VehicleLocalization:InfeasibleInvariantDesign', ...
-                'Recovered full metric fails the coupling check (upper bound %.9g).', ...
+                'Recovered metric fails the regional certificate (endpoint maximum %.9g).', ...
                 design.verification.worstVertexEigenvalue);
-            if isfield(inputs,'metricObjective') && inputs.metricObjective=="spectralCeiling"
-                [design,performance]=observerInternal.jointMotionMetric(design,cfg,options);
-                design.metricOptimization=performance;
-            end
         end
 
         function v=verifyInvariantDesign(design,cfg)
@@ -354,12 +293,11 @@ classdef localizationSupport
             rates=unique([0,cfg.maximumBodyYawRate]);
             coupling=localizationSupport.yawCouplingBound(cfg);
             inputs=localizationSupport.invariantInputs(cfg);
-            [loss,gram,budget]=observerInternal.directionalLoss(inputs,z.theta);
-            if isfield(design,'motionBudget')
-                budget=design.motionBudget;
-                validateattributes(budget,{'double'},{'real','finite','size',[3,1]});
-                loss=observerInternal.directionalLoss(inputs,z.theta,budget);
-            end
+            budget=design.motionBudget;
+            validateattributes(budget,{'double'},{'real','finite','size',[3,1]});
+            gram=regionalMotionGram(inputs);
+            loss=[0;budget(2:3);0;budget(2:3);budget(1);0];
+            loss([1,4,7])=loss([1,4,7])+inputs.mapCurvatureLoss;
             coversMotion=min(eig(diag(budget)-gram))>=-32*eps(max(1,norm(gram)));
             sourceWorst=-inf(1,size(strengths,2));
             nominalWorst=sourceWorst;
@@ -380,7 +318,8 @@ classdef localizationSupport
             eigenvalues=eig((P+P.')/2);
             metricValid=min(eigenvalues)>0 && design.lambda==z.lambda ...
                 && isequal(P,P.') && isequal(P,expected);
-            valid=metricValid && coversMotion && worst<0;
+            reserve=min(min(eigenvalues),-worst);
+            valid=metricValid && coversMotion && reserve>=z.margin;
             nominalValid=metricValid && max(nominalWorst)<0;
             yawRateGain=NaN;
             if valid
@@ -406,12 +345,6 @@ classdef localizationSupport
                 'additionalOutputCount',4,'matchedAuxiliaryGain',true, ...
                 'yawRateGainPerSecond',yawRateGain,'independentYawRateCorrection',true, ...
                 'upstreamYawRateRequired',false,'allAuxiliaryOutputsRequired',false,'scope',scope);
-            if ~isfield(design,'motionRetention')
-                v.certified=valid && ~isfield(design,'motionMaskBudgets') && ~isfield(design,'motionOptimization');
-            elseif valid
-                v.motionDissipation=observerInternal.motionDissipation(design,cfg);
-                v.certified=v.motionDissipation.budgetsValid && v.motionDissipation.commonMargin>0;
-            end
         end
 
         function runtime=runtime(cfg)
@@ -423,7 +356,7 @@ classdef localizationSupport
             toPhysical=diag(theta.^[1,2,3,1,2,3,1,2]);
             E=eye(8);L=toPhysical*(h.P\[E(:,[1,4,7]),E(:,8)/theta^2]);
             matched=struct('P',h.P,'T',toPhysical,'theta',theta,'scalingExponents',[1;2;3;1;2;3;1;2], ...
-                'metricSource',"Real translation endpoint LMIs with yaw completion");
+                'metricSource',"Regional endpoint LMIs");
             runtime=struct('kind',cfg.kind,'P',h.P,'theta',theta,'toPhysical',toPhysical, ...
                 'linearOutputGain',L, ...
                 'lidarMatched',matched,'continuousCertificate',struct('design',h,'verification',v), ...
@@ -513,38 +446,17 @@ classdef localizationSupport
             end
         end
 
-        function blocks=fusionBlocks(P,cfg,margin,strengths)
-            E=eye(8);C=E([1,4,7],:);
-            vertices=localizationSupport.fusionVertices(cfg);
-            inputs=localizationSupport.invariantInputs(cfg);
-            if isfield(cfg,'invariantDesign') && isfield(cfg.invariantDesign,'motionBudget') && ...
-                    isequaln(cfg.invariantDesign.inputs,inputs) && isequal(cfg.invariantDesign.P,P)
-                loss=diag(observerInternal.directionalLoss(inputs,inputs.theta,cfg.invariantDesign.motionBudget));
-            else
-                loss=diag(observerInternal.directionalLoss(inputs,inputs.theta));
-            end
-            blocks=cell(size(vertices,1),size(strengths,2));
-            for j=1:size(vertices,1)
-                M=P*localizationSupport.fusionMatrices(cfg,vertices(j,:));
-                for k=1:size(strengths,2)
-                    blocks{j,k}=M+M.'+margin*eye(8)+loss-2*C.'*diag(strengths(:,k))*C;
-                end
-            end
-        end
-
         %% LiDAR measurement and correction
-        function gram=decomposeLidarGram(matrix,denominator)
-        % The nominal residual Gram is matrix/denominator. Ordinary
-        % packets have denominator one. The eigensystem is of the numerator.
+        function gram=decomposeLidarGram(matrix)
+        % Preserve the nullspace of the sampled pose metric.
             arguments
                 matrix (3,3) double {mustBeReal,mustBeFinite}
-                denominator (1,1) double {mustBeReal,mustBeFinite,mustBePositive}=1
             end
             assert(norm(matrix-matrix.','fro')<=1e-10*max(1,norm(matrix,'fro')), ...
                 'VehicleLocalization:InvalidLidarGram','The LiDAR Gram must be symmetric.');
             I=matrix/2+matrix.'/2;
             [U,E]=eig(I);[values,order]=sort(diag(E));U=U(:,order);
-            tolerance=1e-10*max(denominator,max(abs(values)));
+            tolerance=1e-10*max(1,max(abs(values)));
             assert(min(values)>=-tolerance,'VehicleLocalization:InvalidLidarGram', ...
                 'The LiDAR Gram must be positive semidefinite.');
             values=max(values,0); % Remove negative roundoff only; do not fill nullspaces.
@@ -557,13 +469,13 @@ classdef localizationSupport
             end
             gram=struct('matrix',S/2+S.'/2, ...
                 'eigenvectors',U,'eigenvalues',values, ...
-                'denominator',denominator,'rank',nnz(values>tolerance), ...
-                'trace',informationTrace/denominator,'minimumEigenvalue',values(1)/denominator, ...
+                'rank',nnz(values>tolerance), ...
+                'trace',informationTrace,'minimumEigenvalue',values(1), ...
                 'conditionNumber',condition,'effectiveDimension',dimension);
         end
 
         function [correction,audit,scaledLoss] = computeLidarMatchedCorrection(measurement,pose,poseJacobian,design,options)
-        % computeLidarMatchedCorrection Continuous LiDAR injection and its discretization.
+        % Implicit LiDAR correction at one fixed score linearization.
         % Inject the pose ascent directly through L. The local PSD matrix
         % determines the affine implicit step and its numerical diagnostics.
             arguments
@@ -572,7 +484,6 @@ classdef localizationSupport
                 poseJacobian double {mustBeReal,mustBeFinite}
                 design (1,1) struct
                 options.StepSize (1,1) double {mustBeReal,mustBeFinite,mustBeNonnegative} = 0
-                options.Discretization (1,1) string {mustBeMember(options.Discretization,["continuous","implicit","explicit"])} = "continuous"
             end
             assert(all(isfield(design,{'P','T','theta'})) && all(ismember(fieldnames(design), ...
                 {'P','T','theta','scalingExponents','metricSource'})), ...
@@ -586,61 +497,20 @@ classdef localizationSupport
                 && rcond(T)>eps && isequal(size(poseJacobian),[3,n]), ...
                 'VehicleLocalization:InvalidLidarMetric','Require SPD P, nonsingular fixed T and a 3-by-n pose Jacobian.');
             validateattributes(theta,{'numeric'},{'real','finite','positive','scalar'});
-            residualMode=isfield(measurement,'residual');gradientMode=isfield(measurement,'gradient');
-            if residualMode || gradientMode
-                assert(~any(isfield(measurement,{'information','pairPrecision'})), ...
-                    'VehicleLocalization:AmbiguousLidarMeasurement','Supply the nominal residual Gram with the cost gradient.');
-            end
-            assert(~(residualMode && gradientMode),'VehicleLocalization:AmbiguousLidarMeasurement', ...
-                'Choose residual or gradient input.');
-            if gradientMode
-                assert(~isfield(measurement,'pose'),'VehicleLocalization:AmbiguousLidarMeasurement', ...
-                    'Evaluate a gradient at the query without supplying an external pose.');
-                assert(isfield(measurement,'linearizationPose') && ...
-                    isequal(measurement.linearizationPose(:),pose), ...
-                    'VehicleLocalization:StaleLidarLinearization','Evaluate the cost gradient at the supplied query pose.');
-                gradient=measurement.gradient(:);
-                representation="predictedPoseGradient";
-                assert(numel(gradient)==3 && isreal(gradient) && all(isfinite(gradient)), ...
-                    'VehicleLocalization:InvalidLidarGradient','The pose gradient must contain three finite values.');
-                assert(isfield(measurement,'gram'),'VehicleLocalization:MissingLidarGram', ...
-                    'The LiDAR feedback requires the nominal Gram at the query pose.');
-                matrix=measurement.gram;
-            elseif residualMode
-                assert(~isfield(measurement,'pose') && ~isfield(measurement,'gram'), ...
-                    'VehicleLocalization:AmbiguousLidarMeasurement','Supply residual weights and Jacobian without a pose or separate Gram.');
-                assert(isfield(measurement,'linearizationPose') && ...
-                    isequal(measurement.linearizationPose(:),pose), ...
-                    'VehicleLocalization:StaleLidarLinearization','Evaluate scan residuals at the supplied query pose.');
-                r=measurement.residual(:);J=measurement.jacobian;W=measurement.weights;
-                assert(isreal(r) && all(isfinite(r)) && isequal(size(J),[numel(r),3]) && ...
-                    isreal(J) && all(isfinite(J),'all') && isreal(W) && all(isfinite(W),'all'), ...
-                    'VehicleLocalization:InvalidLidarResidual','Invalid residual, Jacobian or weights.');
-                if isvector(W) && numel(W)==numel(r)
-                    assert(all(W>=0),'VehicleLocalization:InvalidLidarResidual','Diagonal weights must be nonnegative.');
-                    WJ=W(:).*J;Wr=W(:).*r;
-                else
-                    assert(isequal(size(W),[numel(r),numel(r)]) && ...
-                        norm(W-W.','fro')<=1e-10*max(1,norm(W,'fro')), ...
-                        'VehicleLocalization:InvalidLidarResidual','Precision must be symmetric and aligned.');
-                    W=(W+W.')/2;[V,E]=eig(W);ev=diag(E);
-                    assert(all(ev>=-1e-10*max(1,norm(W,2))), ...
-                        'VehicleLocalization:InvalidLidarResidual','Precision must be PSD.');
-                    W=V*diag(max(ev,0))*V.';WJ=W*J;Wr=W*r;
-                end
-                matrix=J.'*WJ;gradient=J.'*Wr;
-                representation="predictedPoseResidual";
-            else
-                error('VehicleLocalization:InvalidLidarMeasurement', ...
-                    'Supply a cost gradient or geometric residual evaluated at the predicted pose.');
-            end
-            denominator=1;
-            if gradientMode && isfield(measurement,'gramDenominator')
-                denominator=measurement.gramDenominator;
-            end
-            gram=localizationSupport.decomposeLidarGram(matrix,denominator);
+            assert(isfield(measurement,'gradient'),'VehicleLocalization:InvalidLidarMeasurement', ...
+                'Supply the score cost gradient evaluated at the query pose.');
+            assert(~any(isfield(measurement,{'pose','residual','jacobian','weights','information','pairPrecision','gramDenominator'})), ...
+                'VehicleLocalization:AmbiguousLidarMeasurement','Supply only the gradient and its effective Gram at the query pose.');
+            assert(isfield(measurement,'linearizationPose') && isequal(measurement.linearizationPose(:),pose), ...
+                'VehicleLocalization:StaleLidarLinearization','Evaluate the gradient at the supplied query pose.');
+            gradient=measurement.gradient(:);
+            assert(numel(gradient)==3 && isreal(gradient) && all(isfinite(gradient)), ...
+                'VehicleLocalization:InvalidLidarGradient','The pose gradient must contain three finite values.');
+            assert(isfield(measurement,'gram'),'VehicleLocalization:MissingLidarGram', ...
+                'The LiDAR feedback requires the effective Gram at the query pose.');
+            gram=localizationSupport.decomposeLidarGram(measurement.gram);
             poseAscent=-gradient;
-            feedbackFactor=(sqrt(gram.eigenvalues)/sqrt(gram.denominator)).*gram.eigenvectors.';
+            feedbackFactor=sqrt(gram.eigenvalues).*gram.eigenvectors.';
             feedbackGram=feedbackFactor.'*feedbackFactor;
             C=poseJacobian*T;
             force=(C.'*poseAscent)/theta;
@@ -652,32 +522,22 @@ classdef localizationSupport
             [~,singular,V]=svd(factor,'econ','vector');
             directions=basis*V;
             peak=max(singular);step=options.StepSize;
-            loss=zeros(n);
-            if options.Discretization=="continuous"
-                correction=rate;
-            elseif options.Discretization=="implicit"
-                scale=hypot(1/sqrt(step),singular);
-                coefficients=(V.'*(R*poseAscent))/theta;
-                correction=T*(metricFactor.'\(directions*((coefficients./scale)./scale)));
-                loss=directions*diag((singular./scale).^2)*directions.';
-            else
-                if peak>0,step=min(step,(1.8/peak)/peak);end
-                correction=step*rate;
-                loss=directions*diag((sqrt(step)*singular).^2)*directions.';
-            end
+            scale=hypot(1/sqrt(step),singular);
+            coefficients=(V.'*(R*poseAscent))/theta;
+            correction=T*(metricFactor.'\(directions*((coefficients./scale)./scale)));
+            loss=directions*diag((singular./scale).^2)*directions.';
             if nargout>2
                 % I minus the frozen-channel transition in scaled coordinates.
                 scaledLoss=metricFactor.'\(loss*metricFactor.');
             end
             energyRatio=norm(eye(n)-loss,2)^2;
             audit=struct('gram',gram,'feedbackGram',feedbackGram,'poseAscent',poseAscent,'C',C,'dissipationMatrix',C.'*(feedbackGram/theta)*C, ...
-                'dissipationDenominator',1,'continuousCorrection',rate, ...
+                'continuousCorrection',rate, ...
                 'maximumDissipationEigenvalue',peak^2,'requestedStep',options.StepSize, ...
-                'appliedStep',step,'explicitStepProduct',(sqrt(step)*peak)^2, ...
+                'appliedStep',step, ...
                 'jumpMaximumEnergyRatio',energyRatio, ...
                 'jumpNonexpansive',energyRatio<=1+1e-10, ...
-                'jumpCertificateApplies',options.Discretization~="continuous", ...
-                'representation',representation, ...
+                'representation',"predictedPoseGradient", ...
                 'scope',"Fixed-metric locally affine LiDAR channel only; no full-system or outage ISS claim");
         end
 
@@ -691,84 +551,39 @@ classdef localizationSupport
                 pose (3,1) double {mustBeReal,mustBeFinite}
                 cfg (1,1) struct=overlapGradientConfig()
             end
-            assert(~isfield(cfg,'score') || string(cfg.score)=="calibratedLog", ...
+            assert(all(ismember(fieldnames(cfg),{'localMapRadius','alignedGeometry'})), ...
                 'VehicleLocalization:StaleLidarScore','Regenerate the LiDAR settings with overlapGradientConfig().');
             timer=tic;
-            [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg);
+            [fixed,moving]=localizationSupport.prepareLocalFeatures(map,scan,pose,cfg);
             geometry=isfield(cfg,'alignedGeometry') && cfg.alignedGeometry;
-            fusion="mean";
-            if isfield(cfg,'fusion'),fusion=string(cfg.fusion);end
-            assert(isscalar(fusion) && ismember(fusion,["mean","directional"]), ...
-                'VehicleLocalization:UnknownLidarFusion','Use overlapGradientConfig to select the fusion rule.');
-            directional=fusion=="directional";
-            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius,geometry,pose,directional);
+            [packet,evaluateFrozen]=observerInternal.scanToMapFeatureScore(fixed,moving,pose,cfg.localMapRadius,geometry);
             if nargout>2
-                heat=observerInternal.gaussianScaleSpace(fixed,moving,pose,cfg.localMapRadius,directional);
+                heat=observerInternal.gaussianScaleSpace(fixed,moving,pose,cfg.localMapRadius);
             end
             packet.seconds=toc(timer);
         end
 
-        function measurement=evaluateRegistrationOverlap(fixedCloud,movingCloud,pose,cfg)
-        % Registration EKF quadratic model in physical pose coordinates.
-            arguments
-                fixedCloud (1,1) struct
-                movingCloud (1,1) struct
-                pose (3,1) double {mustBeReal,mustBeFinite}
-                cfg (1,1) struct = overlapGradientConfig()
+        function [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg)
+            validateattributes(cfg.localMapRadius,{'numeric'},{'real','finite','scalar','positive'});
+            local=localizationSupport.selectLocalProbabilityCloud(map,pose.',cfg.localMapRadius);
+            if ~any(local.components.mixtureWeight>0) || scan.components.numComponents==0
+                fixed=[];moving=[];return
             end
-            measurement=struct('available',false,'gradient',zeros(3,1),'pairPrecision',zeros(3));
-            [fixed,moving]=prepareLocalFeatures(fixedCloud,movingCloud,pose,cfg);
-            if isempty(fixed),return;end
-            classes=intersect(fixed.semanticName(fixed.mixtureWeight>0),moving.semanticName(moving.mixtureWeight>0));
-            count=0;
-            for name=classes(:).'
-                f=overlapClassComponents(fixed,name);
-                m=overlapClassComponents(moving,name);
-                [f,m]=localizationSupport.balanceSemanticDistributions(f,m);
-                [energy,ascent,precision]=localizationSupport.semanticGaussianOverlap(f,m,[0,0,pose(3)]);
-                background=0;
-                if isfield(cfg,'uniformBackground') && cfg.uniformBackground
-                    background=sum(f.mixtureWeight)*sum(m.mixtureWeight)/(pi*cfg.localMapRadius^2);
-                end
-                total=energy+background;
-                if total<=realmin,continue;end
-                measurement.gradient=measurement.gradient-ascent(:)/total;
-                measurement.pairPrecision=measurement.pairPrecision+(energy/total)*precision;
-                measurement.available=measurement.available || energy>realmin;
-                count=count+1;
+            local=localizationSupport.conditionSemanticMapOnView(local,pose.');
+            [fixed,moving]=localizationSupport.prepareSemanticRegistration(local,scan);
+            if isfield(fixed,'viewReliability')
+                reliability=double(fixed.viewReliability(:));
+                assert(numel(reliability)==fixed.numComponents && isreal(reliability) && all(reliability>=0 & reliability<=1), ...
+                    'VehicleLocalization:InvalidViewReliability','Map view reliability must be in [0,1].');
+                fixed.mixtureWeight=fixed.mixtureWeight.*reliability;
             end
-            if count>0
-                measurement.gradient=measurement.gradient/count;
-                measurement.pairPrecision=(measurement.pairPrecision+measurement.pairPrecision.')/(2*count);
+            if isfield(moving,'temporalStability')
+                stability=double(moving.temporalStability(:));
+                assert(numel(stability)==moving.numComponents && isreal(stability) && all(stability>=0 & stability<=1), ...
+                    'VehicleLocalization:InvalidTemporalStability','Temporal stability must be in [0,1].');
+                moving.mixtureWeight=moving.mixtureWeight.*stability;
             end
-        end
-    end
-
-    methods (Static)
-
-        function measurement = buildLidarLineMeasurement(points,mapPoints,normals,pose,weights)
-        % buildLidarLineMeasurement Frozen planar point-to-line residuals at prediction.
-        % Rows are deskewed vehicle-frame scan XY, associated map XY, and map normals.
-        % Extrinsics must already be applied. Weights include uncertainty and robust
-        % reliability, with a vector for independent residuals or full PSD precision
-        % for correlated ones. Associations, map, calibration and tilt are external
-        % assumptions; this routine does not estimate nuisance variables or covariance.
-            arguments
-                points (:,2) double {mustBeReal,mustBeFinite}
-                mapPoints (:,2) double {mustBeReal,mustBeFinite}
-                normals (:,2) double {mustBeReal,mustBeFinite}
-                pose (3,1) double {mustBeReal,mustBeFinite}
-                weights double {mustBeReal,mustBeFinite}
-            end
-            assert(size(points,1)==size(mapPoints,1) && isequal(size(points),size(normals)) ...
-                && ~isempty(points) && all(abs(vecnorm(normals,2,2)-1)<1e-8), ...
-                'VehicleLocalization:InvalidLidarGeometry','Require aligned points and unit map normals.');
-            R=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
-            transformed=points*R.'+pose(1:2).';
-            derivative=points*(R*[0,-1;1,0]).';
-            measurement=struct('residual',sum(normals.*(transformed-mapPoints),2), ...
-                'jacobian',[normals,sum(normals.*derivative,2)],'weights',weights, ...
-                'linearizationPose',pose);
+            fixed.mean=fixed.mean-pose(1:2).';
         end
 
         %% Semantic mixture geometry
@@ -842,153 +657,11 @@ classdef localizationSupport
             end
         end
 
-        function [fixed, moving, details] = prepareSemanticRegistration(fixedCloud, movingCloud, cfg)
-        % prepareSemanticRegistration: Resolve height availability and its reference.
-        % A finite heightTranslation is moving-origin map Z in meters. Standard
-        % deviations model vertical translation/tilt uncertainty in the moving cloud.
-        % Auto uses the XY marginal if height or the reference is unavailable.
-            fixed = mappingSupport.validateSemanticProbabilityCloud(fixedCloud);
-            moving = mappingSupport.validateSemanticProbabilityCloud(movingCloud);
-            calibrationStatus=localizationSupport.validateRegistrationCalibration(fixedCloud,movingCloud);
-            mode = "xy";
-            translation = NaN;
-            heightSd = 0.20;
-            tiltSd = deg2rad(0.5);
-            if isfield(cfg,'heightMode'), mode=string(cfg.heightMode); end
-            if isfield(cfg,'heightTranslation'), translation=cfg.heightTranslation; end
-            if isfield(cfg,'heightStandardDeviation'), heightSd=cfg.heightStandardDeviation; end
-            if isfield(cfg,'tiltStandardDeviation'), tiltSd=cfg.tiltStandardDeviation; end
-            assert(isscalar(mode) && ismember(mode,["auto","xy","xyz"]), 'Invalid height mode.');
-            assert(isnumeric(translation) && isreal(translation) && isscalar(translation) && ...
-                (isfinite(translation)||isnan(translation)), 'Invalid height translation.');
-            assert(isnumeric(heightSd) && isreal(heightSd) && isscalar(heightSd) && isfinite(heightSd) && heightSd>=0 && ...
-                isnumeric(tiltSd) && isreal(tiltSd) && isscalar(tiltSd) && isfinite(tiltSd) && tiltSd>=0, 'Invalid height/tilt uncertainty.');
-            available = geometryHasHeight(fixed) && geometryHasHeight(moving);
-            useHeight = mode~="xy" && available && isfinite(translation);
-            assert(mode~="xyz" || useHeight, 'VehicleLocalization:HeightUnavailable', ...
-                'XYZ matching requires height in both clouds and a finite heightTranslation.');
-            dimension = 2+useHeight;
-            fixed = localizationSupport.projectSemanticProbabilityCloud(fixedCloud,dimension).components;
-            moving = localizationSupport.projectSemanticProbabilityCloud(movingCloud,dimension).components;
-            details = struct('dimension',dimension,'heightUsed',useHeight, ...
-                'calibrationStatus',calibrationStatus, ...
-                'heightTranslation',translation,'heightStandardDeviation',heightSd, ...
-                'tiltStandardDeviation',tiltSd,'heightReason',"enabled");
-            if useHeight
-                for k=1:moving.numComponents
-                    p=moving.mean(k,:);
-                    % First-order gravity-aligned roll/pitch perturbation Jacobian.
-                    jacobian=[0 p(3);-p(3) 0;p(2) -p(1)];
-                    moving.covariance(:,:,k)=moving.covariance(:,:,k)+tiltSd^2*(jacobian*jacobian.');
-                end
-                moving.covariance(3,3,:)=moving.covariance(3,3,:)+heightSd^2;
-                moving.mean(:,3)=moving.mean(:,3)+translation;
-            elseif mode=="xy"
-                details.heightReason="explicitXY";
-            elseif ~available
-                details.heightReason="heightUnavailable";
-            else
-                details.heightReason="verticalReferenceUnavailable";
-            end
-        end
-
-        function [fixed, moving] = balanceSemanticDistributions(fixed, moving)
-        % balanceSemanticDistributions: Equalize shared class L2 energies for D2D.
-        % Each shared semantic field has unit self energy, then receives 1/C of the
-        % objective. The resulting overlap is the mean class-conditional normalized
-        % overlap. This prevents long curb support from overwhelming sparse landmarks.
-        % These internal weights scale the Hilbert-space inner product.
-            names=intersect(unique(fixed.semanticName(fixed.mixtureWeight>0)), ...
-                unique(moving.semanticName(moving.mixtureWeight>0)));
-            fixedWeights=zeros(size(fixed.mixtureWeight));
-            movingWeights=zeros(size(moving.mixtureWeight));
-            for name=names.'
-                f=fixed; m=moving;
-                f.mixtureWeight(f.semanticName~=name)=0;
-                m.mixtureWeight(m.semanticName~=name)=0;
-                fe=localizationSupport.semanticGaussianOverlap(f,f,[0 0 0]);
-                me=localizationSupport.semanticGaussianOverlap(m,m,[0 0 0]);
-                fixedWeights=fixedWeights+f.mixtureWeight/sqrt(max(fe*numel(names),realmin));
-                movingWeights=movingWeights+m.mixtureWeight/sqrt(max(me*numel(names),realmin));
-            end
-            fixed.mixtureWeight=fixedWeights;
-            moving.mixtureWeight=movingWeights;
-        end
-
-        function [energy, gradient, metric] = semanticGaussianOverlap(fixed, moving, pose)
-        % semanticGaussianOverlap: Exact same-class integral and SE(2) derivatives.
-        % Integral N(x;a,A) N(x;b,B) dx = N(a;b,A+B). Covariance is
-        % rotated with the mean; derivatives include the rotating covariance term.
-        % The optional third output is the pair-center registration approximation:
-        % the responsibility-weighted sum of pair precisions in pose coordinates,
-        % sum_ij pi_ij J_ij' Sigma_ij^-1 J_ij with pi_ij = w_i w_j N_ij / energy and
-        % J_ij = d(delta_ij)/d[x y psi], so the yaw block carries the lever arm. It is
-        % positive semidefinite. Its translation block is exact for one pair.
-        % Inputs are component structs already validated at the API boundary.
-            assert(nargout<3 || size(fixed.mean,2)==2,'VehicleLocalization:MetricRequiresXY', ...
-                'The pair-center registration precision requires the XY marginal.');
-            if size(fixed.mean,2)==3
-                if nargout > 1
-                    [energy,gradient]=geometrySpatialGaussianOverlap(fixed,moving,pose);
-                else
-                    energy=geometrySpatialGaussianOverlap(fixed,moving,pose);
-                end
-                return;
-            end
-            c = cos(pose(3)); s = sin(pose(3));
-            rotation = [c -s; s c];
-            means = moving.mean*rotation.' + pose(1:2);
-            meanDerivative = moving.mean*[-s -c; c -s].';
-            a0 = reshape(moving.covariance(1,1,:), [], 1);
-            b0 = reshape(moving.covariance(1,2,:), [], 1);
-            d0 = reshape(moving.covariance(2,2,:), [], 1);
-            ma = c*c*a0 - 2*c*s*b0 + s*s*d0;
-            mb = c*s*(a0-d0) + (c*c-s*s)*b0;
-            md = s*s*a0 + 2*c*s*b0 + c*c*d0;
-            energy = 0; gradient = zeros(1,3); metric = zeros(3);
-            fixedActive = fixed.mixtureWeight > 0;
-            movingActive = moving.mixtureWeight > 0;
-            names = intersect(unique(fixed.semanticName(fixedActive)), unique(moving.semanticName(movingActive)));
-            for name = names.'
-                f = find(fixed.semanticName == name & fixedActive);
-                allMoving = find(moving.semanticName == name & movingActive);
-                fa = reshape(fixed.covariance(1,1,f), [], 1);
-                fb = reshape(fixed.covariance(1,2,f), [], 1);
-                fd = reshape(fixed.covariance(2,2,f), [], 1);
-                % Bound temporary pair arrays for large offline maps.
-                blockSize = max(1, floor(250000/max(numel(f),1)));
-                for start = 1:blockSize:numel(allMoving)
-                    m = allMoving(start:min(start+blockSize-1,end));
-                    a = fa + ma(m).'; b = fb + mb(m).'; d = fd + md(m).';
-                    determinant = a.*d - b.*b;
-                    dx = fixed.mean(f,1) - means(m,1).';
-                    dy = fixed.mean(f,2) - means(m,2).';
-                    qx = (d.*dx-b.*dy)./determinant;
-                    qy = (a.*dy-b.*dx)./determinant;
-                    kernel = exp(-0.5*(dx.*qx+dy.*qy))./(2*pi*sqrt(determinant));
-                    weighted = kernel.*(fixed.mixtureWeight(f)*moving.mixtureWeight(m).');
-                    energy = energy + sum(weighted,'all');
-                    if nargout > 1
-                        da = -2*mb(m).'; db = (ma(m)-md(m)).'; dd = 2*mb(m).';
-                        rotationTerm = qx.*meanDerivative(m,1).' + qy.*meanDerivative(m,2).' + ...
-                            0.5*(qx.^2.*da+2*qx.*qy.*db+qy.^2.*dd - ...
-                            (d.*da+a.*dd-2*b.*db)./determinant);
-                        gradient = gradient + [sum(weighted.*qx,'all'), sum(weighted.*qy,'all'), ...
-                            sum(weighted.*rotationTerm,'all')];
-                    end
-                    if nargout > 2
-                        lx = meanDerivative(m,1).'; ly = meanDerivative(m,2).';
-                        sx = (d.*lx-b.*ly)./determinant; sy = (a.*ly-b.*lx)./determinant;
-                        metric = metric + [sum(weighted.*d./determinant,'all'), -sum(weighted.*b./determinant,'all'), sum(weighted.*sx,'all'); ...
-                            0, sum(weighted.*a./determinant,'all'), sum(weighted.*sy,'all'); ...
-                            0, 0, sum(weighted.*(lx.*sx+ly.*sy),'all')];
-                    end
-                end
-            end
-            if nargout > 2
-                metric = metric + triu(metric,1).';
-                if energy > 0, metric = metric/energy; end
-            end
+        function [fixed,moving]=prepareSemanticRegistration(fixedCloud,movingCloud)
+        % The planar observer uses the exact XY marginal of each observation.
+            localizationSupport.validateRegistrationCalibration(fixedCloud,movingCloud);
+            fixed=localizationSupport.projectSemanticProbabilityCloud(fixedCloud,2).components;
+            moving=localizationSupport.projectSemanticProbabilityCloud(movingCloud,2).components;
         end
 
         function [fixed,indices]=selectLocalProbabilityCloud(map,seed,radius)
@@ -1166,33 +839,6 @@ classdef localizationSupport
                 end
                 cloud.heightEvidence=e;
             end
-        end
-
-        function [similarity, details] = scoreSemanticProbabilityCloudAlignment(fixedCloud, movingCloud, poseXYTheta, cfg)
-        % scoreSemanticProbabilityCloudAlignment: Mean normalized per-class D2D overlap.
-        % Components are planar Gaussians in meters; pose is moving-to-fixed [x,y,yaw]
-        % with yaw in radians. Both means and covariances transform. Empty clouds
-        % return zero similarity. gradient is with respect to the three pose entries.
-            if nargin<4, cfg=semanticGeometryConfig(); end
-            [fixed,moving,heightDetails] = localizationSupport.prepareSemanticRegistration(fixedCloud,movingCloud,cfg);
-            [fixed,moving] = localizationSupport.balanceSemanticDistributions(fixed,moving);
-            pose = double(poseXYTheta(:).');
-            assert(numel(pose)==3 && all(isfinite(pose)), 'Expected finite [x y yaw].');
-            [crossEnergy, gradient] = localizationSupport.semanticGaussianOverlap(fixed, moving, pose);
-            fixedSelf = localizationSupport.semanticGaussianOverlap(fixed, fixed, [0 0 0]);
-            movingSelf = localizationSupport.semanticGaussianOverlap(moving, moving, [0 0 0]);
-            normalization = sqrt(max(fixedSelf*movingSelf,0));
-            similarity = 0;
-            if normalization > 0
-                similarity = min(max(crossEnergy/normalization,0),1);
-                gradient = gradient/normalization;
-            else
-                gradient(:) = 0;
-            end
-            details = struct('crossEnergy',crossEnergy,'fixedSelfEnergy',fixedSelf, ...
-                'movingSelfEnergy',movingSelf,'squaredL2Distance',max(fixedSelf+movingSelf-2*crossEnergy,0), ...
-                'poseXYTheta',pose,'gradient',gradient);
-            details.height=heightDetails;
         end
 
         %% Sensor tilt and extrinsic calibration
@@ -1694,131 +1340,6 @@ classdef localizationSupport
             details.motionSegment=motionSegment;details.historyTransportApplied=numel(history.time)>1;
         end
 
-        %% Overlap support geometry
-        function model=prepareSemanticOverlapGeometry(fixedCloud,movingCloud,pose,cfg)
-        % prepareSemanticOverlapGeometry Prepare support axes for landmark overlap.
-        % Means are relative to the current prediction. This prepares mixture geometry;
-        % it does not choose correspondences or construct a pose optimization problem.
-            arguments
-                fixedCloud (1,1) struct
-                movingCloud (1,1) struct
-                pose (1,3) double {mustBeReal,mustBeFinite}
-                cfg (1,1) struct = semanticGeometryConfig()
-            end
-            [f,m,height]=localizationSupport.prepareSemanticRegistration(fixedCloud,movingCloud,cfg);
-            m.quality=overlapGeometryQuality(m);
-            f.viewReliability=ones(f.numComponents,1);
-            if isfield(fixedCloud.components,'viewReliability')
-                reliability=double(fixedCloud.components.viewReliability(:));
-                assert(numel(reliability)==f.numComponents && isreal(reliability) && ...
-                    all(isfinite(reliability)&reliability>=0&reliability<=1), ...
-                    'VehicleLocalization:InvalidViewReliability','Map view reliability must be in [0,1].');
-                f.viewReliability=reliability;
-            end
-            m.temporalStability=ones(m.numComponents,1);
-            if isfield(movingCloud.components,'temporalStability')
-                m.temporalStability=double(movingCloud.components.temporalStability(:));
-                assert(numel(m.temporalStability)==m.numComponents && isreal(m.temporalStability) && ...
-                    all(isfinite(m.temporalStability)&m.temporalStability>=0&m.temporalStability<=1), ...
-                    'VehicleLocalization:InvalidTemporalStability','Temporal stability must be in [0,1].');
-                m.quality(m.temporalStability==0)=0;
-            end
-            m.planarCovariance=movingCloud.components.covariance(1:2,1:2,:);
-            [f,m]=overlapGeometrySupportGeometry(f,m,cfg.support);
-            f.planarCovariance=f.covariance(1:2,1:2,:);
-            f.mean(:,1:2)=f.mean(:,1:2)-pose(1:2);
-            model=struct('fixed',f,'moving',m,'height',height,'origin',pose(1:2));
-        end
-    end
-end
-
-% LiDAR measurement and correction: local helpers
-function [fixed,moving]=prepareLocalFeatures(map,scan,pose,cfg)
-    assert(string(cfg.geometry.heightMode)=="xy",'VehicleLocalization:PlanarOverlapRequired', ...
-        'The map channel requires the XY marginal.');
-    validateattributes(cfg.localMapRadius,{'numeric'},{'real','finite','scalar','positive'});
-    local=localizationSupport.selectLocalProbabilityCloud(map,pose.',cfg.localMapRadius);
-    if ~any(local.components.mixtureWeight>0) || scan.components.numComponents==0
-        fixed=[];moving=[];return
-    end
-    local=localizationSupport.conditionSemanticMapOnView(local,pose.');
-    [fixed,moving]=localizationSupport.prepareSemanticRegistration(local,scan,cfg.geometry);
-    if isfield(fixed,'viewReliability')
-        fixed.mixtureWeight=fixed.mixtureWeight.*double(fixed.viewReliability(:));
-    end
-    if isfield(moving,'temporalStability')
-        moving.mixtureWeight=moving.mixtureWeight.*double(moving.temporalStability(:));
-    end
-    fixed.mean=fixed.mean-pose(1:2).';
-end
-
-function part=overlapClassComponents(components,name)
-% Keep the fields used by the overlap integral for one feature channel.
-    keep=components.semanticName==name & components.mixtureWeight>0;
-    part=struct('mean',components.mean(keep,:), 'covariance',components.covariance(:,:,keep), ...
-        'mixtureWeight',components.mixtureWeight(keep), 'semanticName',components.semanticName(keep));
-end
-
-% Semantic mixture geometry: local helpers
-function available=geometryHasHeight(components)
-    available=size(components.mean,2)==3 || ...
-        (isfield(components,'heightAvailable') && all(components.heightAvailable));
-end
-
-function [energy, gradient] = geometrySpatialGaussianOverlap(fixed, moving, pose)
-% spatialGaussianOverlap: Exact 3D Gaussian overlap and planar-pose gradient.
-% Z origins are already aligned. Covariance derivatives include xz/yz terms.
-    c=cos(pose(3)); s=sin(pose(3));
-    rotation=[c -s 0;s c 0;0 0 1];
-    means=moving.mean*rotation.'+[pose(1:2) 0];
-    meanDerivative=moving.mean*[-s -c 0;c -s 0;0 0 0].';
-    a0=reshape(moving.covariance(1,1,:),[],1);
-    b0=reshape(moving.covariance(1,2,:),[],1);
-    d0=reshape(moving.covariance(2,2,:),[],1);
-    c0=reshape(moving.covariance(1,3,:),[],1);
-    e0=reshape(moving.covariance(2,3,:),[],1);
-    ma=c*c*a0-2*c*s*b0+s*s*d0;
-    mb=c*s*(a0-d0)+(c*c-s*s)*b0;
-    md=s*s*a0+2*c*s*b0+c*c*d0;
-    mc=c*c0-s*e0; me=s*c0+c*e0;
-    mf=reshape(moving.covariance(3,3,:),[],1);
-    energy=0; gradient=zeros(1,3);
-    fixedActive=fixed.mixtureWeight>0;
-    movingActive=moving.mixtureWeight>0;
-    names=intersect(unique(fixed.semanticName(fixedActive)),unique(moving.semanticName(movingActive)));
-    for name=names.'
-        f=find(fixed.semanticName==name & fixedActive);
-        allMoving=find(moving.semanticName==name & movingActive);
-        fa=reshape(fixed.covariance(1,1,f),[],1); fb=reshape(fixed.covariance(1,2,f),[],1);
-        fc=reshape(fixed.covariance(1,3,f),[],1); fd=reshape(fixed.covariance(2,2,f),[],1);
-        fe=reshape(fixed.covariance(2,3,f),[],1); ff=reshape(fixed.covariance(3,3,f),[],1);
-        blockSize=max(1,floor(100000/max(numel(f),1)));
-        for start=1:blockSize:numel(allMoving)
-            m=allMoving(start:min(start+blockSize-1,end));
-            a=fa+ma(m).'; b=fb+mb(m).'; cc=fc+mc(m).';
-            d=fd+md(m).'; e=fe+me(m).'; h=ff+mf(m).';
-            aa=d.*h-e.^2; ab=cc.*e-b.*h; ac=b.*e-cc.*d;
-            ad=a.*h-cc.^2; ae=b.*cc-a.*e; af=a.*d-b.^2;
-            determinant=a.*aa+b.*ab+cc.*ac;
-            assert(all(determinant>0,'all'),'VehicleLocalization:InvalidCovariance','Invalid summed XYZ covariance.');
-            dx=fixed.mean(f,1)-means(m,1).';
-            dy=fixed.mean(f,2)-means(m,2).';
-            dz=fixed.mean(f,3)-means(m,3).';
-            qx=(aa.*dx+ab.*dy+ac.*dz)./determinant;
-            qy=(ab.*dx+ad.*dy+ae.*dz)./determinant;
-            qz=(ac.*dx+ae.*dy+af.*dz)./determinant;
-            kernel=exp(-0.5*(dx.*qx+dy.*qy+dz.*qz))./((2*pi)^1.5*sqrt(determinant));
-            weighted=kernel.*(fixed.mixtureWeight(f)*moving.mixtureWeight(m).');
-            energy=energy+sum(weighted,'all');
-            if nargout > 1
-                da=-2*mb(m).'; db=(ma(m)-md(m)).'; dc=-me(m).';
-                dd=2*mb(m).'; de=mc(m).';
-                rotationTerm=qx.*meanDerivative(m,1).'+qy.*meanDerivative(m,2).'+ ...
-                    0.5*(qx.^2.*da+2*qx.*qy.*db+2*qx.*qz.*dc+qy.^2.*dd+2*qy.*qz.*de- ...
-                    (aa.*da+2*ab.*db+2*ac.*dc+ad.*dd+2*ae.*de)./determinant);
-                gradient=gradient+[sum(weighted.*qx,'all'),sum(weighted.*qy,'all'),sum(weighted.*rotationTerm,'all')];
-            end
-        end
     end
 end
 
@@ -1856,7 +1377,12 @@ function R=calibrationRotation(yaw)
     R=[cos(yaw),-sin(yaw);sin(yaw),cos(yaw)];
 end
 
-% Common LMI constraint generation: local helpers
+function gram=regionalMotionGram(inputs)
+% A single row in each block bounds the remainder for every motion mask.
+    theta=inputs.theta;
+    speed=[inputs.iss.maximumSpeed/theta;inputs.iss.maximumAcceleration/theta^2];
+    gram=observerInternal.motionBudgetGram([true,false,true,false],speed,theta,inputs.headingRadiusRad);
+end
 function selected=windowSelectHeightEvidence(evidence,source,target,n)
     selected=struct('mean',zeros(n,3),'covariance',zeros(3,3,n), ...
         'available',false(n,1),'scope',"currentAcquisitionOnly");
@@ -1964,96 +1490,4 @@ function distance=windowCovarianceShapeDistance(a,b,varianceFloor)
     determinant=((ax+bx).*(ay+by)-(ac+bc).^2)/4;
     logRatio=log(determinant)-.5*(log(ax.*ay-ac.^2)+log(bx.*by-bc.^2));
     distance=max(0,.5*logRatio);
-end
-
-% Overlap support geometry: local helpers
-function q=overlapGeometryQuality(c)
-    q=ones(c.numComponents,1);
-    if isfield(c,'semanticProbability'), q=double(c.semanticProbability(:)); end
-    if isfield(c,'occupancyProbability'), q=q.*double(c.occupancyProbability(:)); end
-    if isfield(c,'supportAmplitude')
-        q=double(c.supportAmplitude(:));
-        assert(numel(q)==c.numComponents && all(isfinite(q)&q>=0), ...
-            'VehicleLocalization:InvalidSemanticQuality','Invalid support amplitude.');
-        for name=unique(c.semanticName).'
-            keep=c.semanticName==name; q(keep)=q(keep)/max(max(q(keep)),eps);
-        end
-    end
-    assert(numel(q)==c.numComponents && all(isfinite(q)&q>=0&q<=1), ...
-        'VehicleLocalization:InvalidSemanticQuality','Invalid semantic/occupancy probability.');
-    q(c.mixtureWeight<=0)=0;
-end
-
-function [f,m]=overlapGeometrySupportGeometry(f,m,cfg)
-% supportGeometry Estimate geometric support without class rules.
-% Neighborhood moments supply the axes used by the optional orientation kernel.
-    values=[cfg.angularFloor,cfg.scatterScale,cfg.neighborhoodRadius, ...
-        cfg.minimumSpan,cfg.directionPower,cfg.maximumGap];
-    assert(isreal(values)&&all(isfinite(values)&values>0)&&cfg.angularFloor<pi/2 && ...
-        isscalar(cfg.directionResolution)&&isreal(cfg.directionResolution)&& ...
-        isfinite(cfg.directionResolution)&&cfg.directionResolution>=0, ...
-        'VehicleLocalization:InvalidSupportGeometry','Require finite positive support geometry scales.');
-    count=f.numComponents;
-    if isfield(f,'intrinsicCovariance')
-        C=f.intrinsicCovariance;
-        assert(isnumeric(C)&&isreal(C)&&size(C,1)==2&&size(C,2)==2&&size(C,3)==count && ...
-            all(isfinite(C),'all')&&all(abs(C-permute(C,[2 1 3]))<1e-9,'all'), ...
-            'VehicleLocalization:InvalidIntrinsicShape','Require aligned finite symmetric intrinsic scatter.');
-    end
-    f.orientationNormal=zeros(count,2);f.axisConfidence=zeros(count,1);
-    f.angularVariance=zeros(count,1);
-    for k=1:count
-        C=f.covariance(1:2,1:2,k);
-        if isfield(f,'intrinsicCovariance') && any(f.intrinsicCovariance(:,:,k),'all')
-            C=f.intrinsicCovariance(:,:,k);
-        end
-        [~,~,~,intrinsicConfidence]=overlapGeometryGeometry(C);
-        orientation=overlapGeometryOrientationMoment(f,k,C,cfg);
-        [axis,minor,major,confidence]=overlapGeometryGeometry(orientation);
-        f.orientationNormal(k,:)=[-axis(2),axis(1)];
-        f.axisConfidence(k)=intrinsicConfidence*confidence^(cfg.directionPower/2)*major/(major+cfg.directionResolution^2);
-        f.angularVariance(k)=cfg.scatterScale^2*minor/major;
-    end
-    count=m.numComponents;m.supportTangent=zeros(count,2);
-    m.axisConfidence=zeros(count,1);m.angularVariance=zeros(count,1);
-    for k=1:count
-        C=m.planarCovariance(:,:,k);
-        C=overlapGeometryOrientationMoment(m,k,C,cfg);
-        [axis,minor,major,confidence]=overlapGeometryGeometry(C);
-        m.supportTangent(k,:)=axis;m.axisConfidence(k)=confidence^(cfg.directionPower/2)*major/(major+cfg.directionResolution^2);
-        m.angularVariance(k)=cfg.scatterScale^2*minor/major;
-    end
-end
-
-function [axis,minor,major,confidence]=overlapGeometryGeometry(C)
-    [v,e]=eig((C+C.')/2,'vector');[major,k]=max(e);minor=max(min(e),1e-6);
-    assert(min(e)>=-1e-10,'VehicleLocalization:InvalidIntrinsicShape','Scatter must be positive semidefinite.');
-    major=max(major,minor);axis=v(:,k).';
-    confidence=((major-minor)/(major+minor))^2;
-end
-
-function C=overlapGeometryOrientationMoment(c,k,C,cfg)
-% Use the same neighborhood rule for map and source component axes.
-    if 12*max(eig(C))>=cfg.minimumSpan^2,return;end
-    eligible=c.mixtureWeight>0;
-    if isfield(c,'quality'),eligible=eligible & c.quality>0;end
-    if isfield(c,'viewReliability'),eligible=eligible & c.viewReliability>0;end
-    ids=c.semanticName==c.semanticName(k) & eligible & ...
-        sum((c.mean(:,1:2)-c.mean(k,1:2)).^2,2)<=cfg.neighborhoodRadius^2+64*eps(max(1,cfg.neighborhoodRadius^2));
-    points=unique(c.mean(ids,1:2),'rows');
-    delta=permute(points,[1 3 2])-permute(points,[3 1 2]);
-    links=sum(delta.^2,3)<=cfg.maximumGap^2+64*eps(max(1,cfg.maximumGap^2));
-    [~,anchor]=min(sum((points-c.mean(k,1:2)).^2,2));
-    reached=false(size(points,1),1);reached(anchor)=true;
-    while true
-        expanded=any(links(:,reached),2);
-        if isequal(expanded,reached),break;end
-        reached=expanded;
-    end
-    points=points(reached,:);
-    if size(points,1)>=3
-        centered=points-mean(points,1);neighborhood=centered.'*centered/size(points,1);
-        [axis,~,~,~]=overlapGeometryGeometry(neighborhood);span=centered*axis.';
-        if max(span)-min(span)>=cfg.minimumSpan-64*eps(max(1,cfg.minimumSpan)),C=neighborhood;end
-    end
 end

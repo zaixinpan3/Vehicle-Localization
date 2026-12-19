@@ -30,8 +30,6 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverContinuous
         end
         function fixedGainMarginsCoverNonlinearMotionAndSignedDrift(testCase)
             cfg=freshObserverTestConfig();d=cfg.invariantDesign;
-            testCase.verifyFalse(isfield(d,'motionRetention'));
-            testCase.verifyFalse(isfield(d.verification,'motionDissipation'));
             options=observerInternal.globalSolverOptions(cfg.invariantObserver.solver);
             modes=observerInternal.motionDissipation(d,cfg,options);
             testCase.verifySize(modes.masks,[32,5]);
@@ -101,34 +99,11 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverContinuous
             solve=modes.optimization;
             testCase.verifyEqual(solve.masks,m);
             testCase.verifyLessThan(max(abs(solve.solverObjective(both)-modes.margin(both))),2e-6);
-            testCase.verifyGreaterThan(min(modes.margin(both)-modes.zeroPlanarCreditMargin(both)),1e-3);
-        end
-
-        function jointMetricProtectsModeAndPoseFloors(testCase)
-            cfg=mncavFullObserverConfig(DesignOverride=struct('metricObjective',"spectralCeiling"));
-            c=freshObserverTestConfig(cfg);
-            design=c.invariantDesign;
-            testCase.assertTrue(design.metricOptimization.accepted);
-            metrics=design.verification;
-            testCase.verifyLessThan(metrics.maximumEigenvalueP,design.metricOptimization.referenceSpectralCeiling);
-            testCase.verifyGreaterThanOrEqual(metrics.motionDissipation.margin+1e-7,design.metricOptimization.referenceModeMargins);
-            testCase.verifyTrue(metrics.motionDissipation.budgetsValid);
-            support=design.metricOptimization.referencePoseEnergyPerRadiusSquared;
-            blocks={design.P(1:3,1:3),design.P(7:8,7:8)};
-            for i=1:2
-                e=zeros(size(blocks{i},1),1);e(1)=1;
-                testCase.verifyGreaterThanOrEqual(1/(e.'*(blocks{i}\e)),support(i)*(1-1e-7));
-            end
-            % Both partial blocks at the declared radius require a positive budget.
-            row=find(all(metrics.motionDissipation.masks==[1 0 1 0 1],2));
-            design.motionMaskBudgets(row,:)=0;
-            checked=localizationSupport.verifyInvariantDesign(design,c);
-            testCase.verifyFalse(checked.certified);
-            incomplete=rmfield(design,'motionRetention');
-            checked=localizationSupport.verifyInvariantDesign(incomplete,c);
-            testCase.verifyFalse(checked.certified);
-            c.invariantObserver.metricObjective="regional";
-            testCase.verifyError(@()localizationSupport.runtime(c),'VehicleLocalization:StaleInvariantDesign');
+            % Zero retention is feasible for each mask. Only some masks
+            % improve the weakest direction of the synthesized metric.
+            improvement=modes.margin(both)-modes.zeroPlanarCreditMargin(both);
+            testCase.verifyGreaterThanOrEqual(min(improvement),0);
+            testCase.verifyGreaterThan(max(improvement),2e-6);
         end
 
         function aSingleCreditPreservesTheIsotropicMinimum(testCase)

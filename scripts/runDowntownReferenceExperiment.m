@@ -44,8 +44,6 @@ function report=runDowntownReferenceExperiment(datasetRoot,outputRoot,options)
             if isfile(fullfile(localFolder,'summary.json'))
                 summaryFile=fullfile(localFolder,'summary.json');
                 existing=jsondecode(fileread(summaryFile));
-                assert(~isfield(existing,'lidarScore') || string(existing.lidarScore)=="calibratedLog", ...
-                    'VehicleLocalization:StaleLidarScore','The saved replay uses a retired LiDAR score. Choose a fresh output root.');
                 mapFile=fullfile(mapFolder,'probability_cloud.mat');
                 mapInfo=dir(mapFile); resultInfo=dir(summaryFile);
                 assert(isfield(existing,'mapFile') && isscalar(mapInfo) && ...

@@ -9,7 +9,7 @@ classdef relativeHeightAssociationTest < matlab.unittest.TestCase
     end
     methods (Test)
         function currentHeightDoesNotMixDifferentVerticalOrigins(testCase)
-            [~,old,~]=scene();
+            [~,old]=scene();
             current=old;current.components.meanXYZ(:,3)=current.components.meanXYZ(:,3)+2;
             [~,history]=localizationSupport.updateLocalizationSourceWindow(old,0,[0 0 0],[]);
             [pooled,~,~,confirmed]=localizationSupport.updateLocalizationSourceWindow(current,.1,[0 0 0],history);
@@ -19,7 +19,7 @@ classdef relativeHeightAssociationTest < matlab.unittest.TestCase
             testCase.verifyEqual(pooled.heightEvidence.scope,"currentAcquisitionOnly");
         end
         function missingCurrentScanDoesNotReuseStaleHeight(testCase)
-            [~,cloud,~]=scene();
+            [~,cloud]=scene();
             [~,history]=localizationSupport.updateLocalizationSourceWindow(cloud,0,[0 0 0],[]);
             [~,history]=localizationSupport.updateLocalizationSourceWindow(cloud,.1,[0 0 0],history);
             missing=localizationSourceWindowTest.empty(cloud);
@@ -28,13 +28,13 @@ classdef relativeHeightAssociationTest < matlab.unittest.TestCase
             testCase.verifyFalse(any(pooled.heightEvidence.available));
         end
         function reorderedCurrentObservationsKeepTrackHeightAligned(testCase)
-            [~,cloud,~]=scene();current=subsetScene(cloud,6:-1:1);
+            [~,cloud]=scene();current=subsetScene(cloud,6:-1:1);
             [~,history]=localizationSupport.updateLocalizationSourceWindow(cloud,0,[0 0 0],[]);
             [pooled,~]=localizationSupport.updateLocalizationSourceWindow(current,.1,[0 0 0],history);
             testCase.verifyEqual(pooled.heightEvidence.mean,cloud.components.meanXYZ,AbsTol=0);
         end
         function croppingKeepsHeightIndicesAligned(testCase)
-            [fixed,~,~]=scene();
+            [fixed,~]=scene();
             [local,ids]=localizationSupport.selectLocalProbabilityCloud(fixed,[2 3 0],.1);
             testCase.verifyEqual(ids,8);
             testCase.verifyEqual(local.components.meanXYZ,fixed.components.meanXYZ(8,:),AbsTol=0);
@@ -43,7 +43,7 @@ classdef relativeHeightAssociationTest < matlab.unittest.TestCase
     end
 end
 
-function [fixed,moving,cfg]=scene()
+function [fixed,moving]=scene()
     means=[-6 0;-2 0;2 0;6 0;-2 3;2 3];
     covariance=cat(3,repmat(diag([.5 .005]),1,1,4),repmat(.02*eye(2),1,1,2));
     spatial=zeros(3,3,6);spatial(1:2,1:2,:)=covariance;spatial(3,3,:)=.02;
@@ -60,7 +60,6 @@ function [fixed,moving,cfg]=scene()
     f.mean(5:6,1)=f.mean(5:6,1)-.4;f.meanXYZ(5:6,1)=f.mean(5:6,1);
     f.meanXYZ(5:6,3)=f.meanXYZ(5:6,3)+3;
     fixed=struct('components',f,'frameCalibration',moving.frameCalibration);
-    cfg=semanticGeometryConfig();
 end
 
 function cloud=subsetScene(cloud,ids)

@@ -75,7 +75,16 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullLocalizationObserv
             outage=r.time>=2 & r.time<4;
             testCase.verifyEqual(r.diagnostics.gnssPoseValid(outage) | r.diagnostics.lidarValid(outage),false(nnz(outage),1));
             gain=f.cfg.invariantDesign.verification.yawRateGainPerSecond;
-            dt=[0;diff(r.time)];expected=.02*(1-cumprod(1./(1+gain*dt(outage))));
+            % The acceleration rows stay active during the pose outage.
+            % The heading block couples their implicit increment into yaw rate.
+            dt=[0;diff(r.time)];indices=find(outage);expected=zeros(size(indices));
+            rate=r.yawRate(indices(1)-1);
+            for j=1:numel(indices)
+                i=indices(j);
+                motion=r.diagnostics.invariantOutputs{i}.normalizedCorrection;
+                rate=(rate+.02*gain*dt(i)+f.cfg.invariantObserver.theta^2*motion(8))/(1+gain*dt(i));
+                expected(j)=rate;
+            end
             testCase.verifyEqual(r.yawRate(outage),expected,AbsTol=1e-12);
             testCase.verifyGreaterThan(max(r.heading(outage)),0);
         end

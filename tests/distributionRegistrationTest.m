@@ -1,5 +1,5 @@
 classdef distributionRegistrationTest < matlab.unittest.TestCase
-% distributionRegistrationTest: Analytic D2D geometry, map units and failure gates.
+% distributionRegistrationTest: Directional score geometry, map units and failure gates.
     properties (TestParameter)
         dimension = struct('xy',2,'xyz',3)
     end
@@ -14,50 +14,43 @@ classdef distributionRegistrationTest < matlab.unittest.TestCase
             target=heightProbabilityCloudTest.transform(source,[1.2 -0.7 0.16],0);
             moving=localizationSupport.projectSemanticProbabilityCloud(source,dimension);
             fixed=localizationSupport.projectSemanticProbabilityCloud(target,dimension);
-            cfg=semanticGeometryConfig(); cfg.heightMode="auto"; cfg.heightTranslation=0;
-            pose=[1.1 -0.6 0.12];
-            [expected,reference]=localizationSupport.scoreSemanticProbabilityCloudAlignment(fixed,moving,pose,cfg);
-            [actual,details]=localizationSupport.scoreSemanticProbabilityCloudAlignment( ...
-                testCase.withZeroMassComponents(fixed),testCase.withZeroMassComponents(moving),pose,cfg);
-            testCase.verifyEqual(actual,expected,'AbsTol',1e-12);
-            testCase.verifyEqual(details.gradient,reference.gradient,'AbsTol',1e-12);
-        end
-        function energyIsIndependentOfRequestedGradient(testCase,dimension)
-            cloud=localizationSupport.projectSemanticProbabilityCloud(heightProbabilityCloudTest.spatialCloud(),dimension);
-            energy=localizationSupport.semanticGaussianOverlap(cloud.components,cloud.components,[0.1 -0.2 0.03]);
-            [withGradient,gradient]=localizationSupport.semanticGaussianOverlap(cloud.components,cloud.components,[0.1 -0.2 0.03]);
-            testCase.verifyEqual(energy,withGradient,'AbsTol',0);
-            testCase.verifyTrue(all(isfinite(gradient)));
+            pose=[1.1;-.6;.12];
+            reference=localizationSupport.evaluateOverlapGradient(fixed,moving,pose);
+            actual=localizationSupport.evaluateOverlapGradient( ...
+                testCase.withZeroMassComponents(fixed),testCase.withZeroMassComponents(moving),pose);
+            testCase.verifyEqual(actual.score,reference.score,AbsTol=1e-12);
+            testCase.verifyEqual(actual.gradient,reference.gradient,AbsTol=1e-12);
+            testCase.verifyEqual(actual.gram,reference.gram,AbsTol=1e-12);
         end
         function analyticGradientIncludesCovarianceRotation(testCase)
-            moving = distributionRegistrationTest.exampleCloud();
-            fixed = distributionRegistrationTest.transform(moving,[1.2 -0.7 0.16]);
-            pose = [1.1 -0.6 0.12];
-            [~,details] = localizationSupport.scoreSemanticProbabilityCloudAlignment(fixed,moving,pose);
-            numerical = zeros(1,3);
-            for k=1:3
-                step=zeros(1,3); step(k)=1e-6;
-                numerical(k)=(localizationSupport.scoreSemanticProbabilityCloudAlignment(fixed,moving,pose+step)- ...
-                    localizationSupport.scoreSemanticProbabilityCloudAlignment(fixed,moving,pose-step))/(2e-6);
-            end
-            testCase.verifyEqual(details.gradient,numerical,'AbsTol',1e-7);
-        end
-        function classBalanceIsInvariantToSemanticMassScale(testCase)
             moving=distributionRegistrationTest.exampleCloud();
-            fixed=distributionRegistrationTest.transform(moving,[1.2 -0.7 0.16]);
-            pose=[1.0 -0.6 0.12];
-            before=localizationSupport.scoreSemanticProbabilityCloudAlignment(fixed,moving,pose);
-            fixed.components.mixtureWeight(fixed.components.semanticName=="curb")=1e6;
-            moving.components.mixtureWeight(moving.components.semanticName=="pole")=1e-6;
-            after=localizationSupport.scoreSemanticProbabilityCloudAlignment(fixed,moving,pose);
-            testCase.verifyEqual(after,before,'AbsTol',1e-12);
+            fixed=distributionRegistrationTest.transform(moving,[1.2,-.7,.16]);
+            pose=[1.1;-.6;.12];
+            [m,native]=localizationSupport.evaluateOverlapGradient(fixed,moving,pose);
+            numerical=zeros(3,1);
+            for k=1:3
+                step=zeros(3,1);step(k)=1e-6;
+                numerical(k)=(native(pose+step).score-native(pose-step).score)/(2e-6);
+            end
+            testCase.verifyEqual(m.gradient,-numerical,AbsTol=1e-7);
+        end
+        function classMassDeterminesRelativeInfluence(testCase)
+            scan=distributionRegistrationTest.exampleCloud();
+            m=localizationSupport.evaluateOverlapGradient(scan,scan,zeros(3,1));
+            scan.components.mixtureWeight(scan.components.semanticName=="pole")=1e-6;
+            scaled=localizationSupport.evaluateOverlapGradient(scan,scan,zeros(3,1));
+            pole=[m.channels.name]=="pole";
+            testCase.verifyLessThan(scaled.channels(pole).coefficient,m.channels(pole).coefficient);
+            testCase.verifyEqual(scaled.channels(pole).score,m.channels(pole).score,AbsTol=1e-12);
         end
         function supportsSingletonAndRejectsInvalidCovariance(testCase)
             cloud=distributionRegistrationTest.exampleCloud();
             c=cloud.components;
             cloud.components=struct('mean',c.mean(1,:),'covariance',c.covariance(:,:,1), ...
                 'semanticName',c.semanticName(1),'mixtureWeight',1,'numComponents',1);
-            testCase.verifyEqual(localizationSupport.scoreSemanticProbabilityCloudAlignment(cloud,cloud,[0 0 0]),1,'AbsTol',1e-12);
+            aligned=localizationSupport.evaluateOverlapGradient(cloud,cloud,zeros(3,1));
+            testCase.verifyGreaterThan(aligned.score,0);
+            testCase.verifyEqual(aligned.gradient,zeros(3,1),AbsTol=1e-12);
             cloud.components.covariance=[1 2;2 1];
             testCase.verifyError(@() mappingSupport.validateSemanticProbabilityCloud(cloud),'VehicleLocalization:InvalidCovariance');
         end

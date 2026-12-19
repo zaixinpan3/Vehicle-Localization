@@ -11,8 +11,8 @@ function [aligned,lateral,metadata]=align(data,lateralInput,cfg)
         if isfield(a,name),aligned.lidar.(name)=a.(name)(selected,:);end
     end
     aligned.lidar.information=a.information(:,:,selected);
-    if isfield(a,'evaluateResidual')
+    if isfield(a,'evaluateGradient')
         indices=find(selected);
-        aligned.lidar.evaluateResidual=@(k,predicted)a.evaluateResidual(indices(k),predicted);
+        aligned.lidar.evaluateGradient=@(k,predicted)a.evaluateGradient(indices(k),predicted);
     end
 end

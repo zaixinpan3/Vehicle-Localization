@@ -56,34 +56,18 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) fullObserverMotionAvai
             [~,out]=syntheticObserver.align(d,l,c);
             testCase.verifyEqual(out.yawRateValid,[true;false;false;false;true]);
         end
-        function pairedDesignReportsCoverageOfRecordedMasks(testCase)
-            [d,l,c]=fixture();c.invariantObserver.allowPartialPlanarBlocks=false;
-            c=freshObserverTestConfig(c);
-            v=c.invariantDesign.verification.directionalLoss;
-            testCase.verifyEqual(v.diagonal([2,3,5,6,8]),zeros(5,1));
-            testCase.verifyGreaterThan(v.diagonal(7),c.invariantObserver.mapCurvatureLoss);
-            first=execute(d,l,c);
-            testCase.verifyTrue(first.diagnostics.directionalLossLmiVerified && first.diagnostics.motionModesCovered);
-            d.highRate.bodyAccelerationValid=true(numel(l.time),2);
-            d.highRate.bodyAccelerationValid(3,2)=false;
-            second=execute(d,l,c);
-            testCase.verifyFalse(second.diagnostics.motionModesCovered);
-            testCase.verifyTrue(isnan(second.diagnostics.fixedGainMotionDecayMargin(3)));
-            testCase.verifyGreaterThan(first.diagnostics.fixedGainMotionDecayMargin,zeros(numel(l.time),1));
-            testCase.verifyFalse(second.diagnostics.directionalLossLmiVerified);
-            testCase.verifyEqual(second.diagnostics.allAuxiliaryOutputsAvailable(3),false);
-        end
-        function optionalMarginVerificationPreservesMotionUpdates(testCase)
+        function commonCertificateCoversRecordedMasks(testCase)
             [d,l,c]=fixture();
+            first=execute(d,l,c);
             d.highRate.bodyAccelerationValid=true(numel(l.time),2);
             d.highRate.bodyAccelerationValid(2:4,2)=false;
-            l.yawRate(:)=.12;
-            regional=execute(d,l,c);
-            testCase.verifyEqual(regional.diagnostics.fixedGainMotionDecayMargin, ...
+            second=execute(d,l,c);
+            testCase.verifyTrue(second.diagnostics.motionModesCovered);
+            testCase.verifyTrue(second.diagnostics.directionalLossLmiVerified);
+            testCase.verifyFalse(second.diagnostics.allAuxiliaryOutputsAvailable(3));
+            testCase.verifyEqual(second.diagnostics.fixedGainMotionDecayMargin, ...
                 repmat(c.invariantDesign.lambda,numel(l.time),1));
-            c.invariantDesign.motionRetention=zeros(32,2);
-            detailed=execute(d,l,c);
-            testCase.verifyEqual(detailed.internalState,regional.internalState);
+            testCase.verifyEqual(first.diagnostics.fixedGainMotionDecayMargin,second.diagnostics.fixedGainMotionDecayMargin);
         end
         function defaultMasksPreserveTheExistingRuntime(testCase)
             [d,l,c]=fixture();a=execute(d,l,c);

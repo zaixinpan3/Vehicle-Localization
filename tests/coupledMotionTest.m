@@ -71,7 +71,7 @@ function [error,minimumWeight]=containmentErrors()
 end
 
 function error=affineError()
-    c=mncavFullObserverConfig(Theta=2);vertices=localizationSupport.fusionVertices(c);
+    c=mncavFullObserverConfig();c.invariantObserver.theta=2;vertices=localizationSupport.fusionVertices(c);
     w=[.11;.23;.29;.37];P=diag([1:3,1:3,7,8]);combined=zeros(8);
     for j=1:numel(w)
         A=localizationSupport.fusionMatrices(c,vertices(j,:));M=P*A;

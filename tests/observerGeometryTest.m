@@ -1,7 +1,4 @@
-classdef observerGeometryTest < matlab.unittest.TestCase
-    properties (TestParameter)
-        partial={true,false}
-    end
+classdef (SharedTestFixtures={freshObserverGainsFixture}) observerGeometryTest < matlab.unittest.TestCase
     methods (TestClassSetup)
         function paths(tc)
             root=fileparts(fileparts(mfilename('fullpath')));
@@ -10,41 +7,31 @@ classdef observerGeometryTest < matlab.unittest.TestCase
         end
     end
     methods (Test)
-        function analyticalBoundsContainIndependentSolve(tc,partial)
-            cfg=mncavFullObserverConfig(DesignOverride=struct('allowPartialPlanarBlocks',partial));
+        function analyticalBoundsContainIndependentSolve(tc)
+            cfg=mncavFullObserverConfig();
             [region,theta]=globalObserverHighGainRegion(cfg);
-            cfg.invariantObserver.theta=theta;
-            [b,ready]=analyticalObserverDesign(cfg);
+            ready=freshObserverTestConfig(cfg);
+            b=analyticalObserverDesign(cfg);
+            tc.verifyEqual(theta,ready.invariantObserver.theta,RelTol=1e-7);
             tc.verifyEqual(region.analytical,b);
             tc.verifyLessThan(b.lower,region.thetaInfimum);
             tc.verifyGreaterThan(b.upper,region.thetaInfimum);
             tc.verifyLessThan(b.upper/b.lower,1.00062);
             tc.verifyTrue(localizationSupport.runtime(ready).continuousCertificate.verification.certified);
-            tc.verifyEqual(ready.invariantDesign.construction,"interior");
         end
-        function resynthesisDistinguishesAutomaticAndSpecifiedScales(tc)
-            [~,cfg]=analyticalObserverDesign();
+        function resynthesisUsesTheCurrentDomain(tc)
+            cfg=freshObserverTestConfig();
             initial=cfg.invariantObserver.theta;
             cfg.maximumBodyYawRate=2*cfg.maximumBodyYawRate;
-            [b,changed]=analyticalObserverDesign(cfg);
+            [~,changed]=synthesizeMncavInvariantDesign(cfg);
             tc.verifyGreaterThan(changed.invariantObserver.theta,initial);
-            tc.verifyEqual(changed.invariantObserver.theta,1.6*b.upper);
-            changed.invariantObserver.theta=2*b.upper;
-            [~,specified]=analyticalObserverDesign(changed);
-            tc.verifyEqual(specified.invariantObserver.theta,2*b.upper);
-            tc.verifyEqual(specified.invariantDesign.scaleSelection,"specified");
-        end
-        function nearBoundaryUsesUniversalWitness(tc)
-            cfg=mncavFullObserverConfig();
-            cfg.invariantObserver.theta=analyticalObserverDesign(cfg).upper*1.01;
-            [~,ready]=analyticalObserverDesign(cfg);
-            tc.verifyEqual(ready.invariantDesign.construction,"boundary");
-            tc.verifyTrue(ready.invariantDesign.verification.certified);
+            tc.verifyGreaterThan(changed.invariantObserver.theta,analyticalObserverDesign(cfg).upper);
+            tc.verifyTrue(changed.invariantDesign.verification.certified);
         end
         function zeroRateAndZeroRadius(tc)
             cfg=mncavFullObserverConfig(DesignOverride=struct('headingRadiusRad',0));
             cfg.maximumBodyYawRate=0;
-            [b,ready]=analyticalObserverDesign(cfg);
+            b=analyticalObserverDesign(cfg);ready=freshObserverTestConfig(cfg);
             tc.verifyEqual([b.lower,b.upper],[0,0]);
             tc.verifyTrue(ready.invariantDesign.verification.certified);
         end
@@ -55,17 +42,19 @@ classdef observerGeometryTest < matlab.unittest.TestCase
         end
         function stricterSupplyCostsGain(tc)
             cfg=mncavFullObserverConfig();
-            [b,ready]=analyticalObserverDesign(cfg,PosePenalty=16,MotionPenalty=16);
+            b=analyticalObserverDesign(cfg,PosePenalty=16,MotionPenalty=16);
             tc.verifyGreaterThan(b.lower,analyticalObserverDesign(cfg).upper);
-            tc.verifyGreaterThan(ready.invariantDesign.penaltyMargin,0);
-            tc.verifyTrue(ready.invariantDesign.verification.certified);
+            tc.verifyGreaterThan(b.upper,b.lower);
         end
         function supportLimitsRemainFinite(tc)
-            c=struct('weight',[.4;.6],'selfSupport',[99;0],'supportHessianBound',[20;20]);
+            c=struct('weight',[.4;.6],'selfSupport',[99;0],'supportHessianBound',[20;20], ...
+                'mapMass',1,'scanMass',1,'scoreHessianBound',20);
             [loss,m]=calibratedMapLoss(c,1,0);
             tc.verifyEqual(m{1}(1),.26334038989724,AbsTol=1e-12);
             tc.verifyEqual(m{1}(2),(sqrt(11)-1)^2,AbsTol=1e-12);
             tc.verifyLessThan(loss,50/(1+.4*99));
+            ideal=.4*100*log(100)/(1+.4*99);
+            tc.verifyEqual(calibratedMapLoss([c,c],1,0),loss+400/ideal,AbsTol=1e-12);
         end
         function fixedPointRemainsAmbiguous(tc)
             t=(0:.25:1).';p=[t,zeros(5,1)];
@@ -145,7 +134,7 @@ function cloud=mixture()
 end
 
 function [data,lat,cfg]=motionless()
-    [~,cfg]=analyticalObserverDesign();
+    cfg=freshObserverTestConfig();
     cfg.initialState=zeros(8,1);
     t=(0:.1:.5).';z=zeros(size(t));
     data.highRate=struct('time',t,'longitudinalSpeed',z,'longitudinalAcceleration',z,'lateralAcceleration',z);

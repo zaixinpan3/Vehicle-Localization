@@ -38,20 +38,13 @@ classdef coarseSemanticProbabilityCloudTest < matlab.unittest.TestCase
                 ["primaryTagVolume", "semanticMaskVolumes", "countMap"])));
         end
 
-        function d2dScorePeaksAtSelfAlignment(testCase)
-        % d2dScorePeaksAtSelfAlignment: Identical probability fields attain
-        % unit normalized overlap and exceed a translated alignment.
-            [ground, offGround, cfg] = ...
-                coarseSemanticProbabilityCloudTest.syntheticVoxelFeatures();
-            cloud = buildCoarseSemanticProbabilityCloud(ground, offGround, cfg);
-            [selfScore, selfDetails] = ...
-                localizationSupport.scoreSemanticProbabilityCloudAlignment(cloud, cloud, [0, 0, 0]);
-            shiftedScore = ...
-                localizationSupport.scoreSemanticProbabilityCloudAlignment(cloud, cloud, [1.8, 0, 0]);
-
-            testCase.verifyEqual(selfScore, 1, AbsTol=1.0e-12);
-            testCase.verifyEqual(selfDetails.squaredL2Distance, 0, AbsTol=1.0e-12);
-            testCase.verifyLessThan(shiftedScore, selfScore);
+        function scorePeaksAtSelfAlignment(testCase)
+            [ground,offGround,cfg]=coarseSemanticProbabilityCloudTest.syntheticVoxelFeatures();
+            cloud=buildCoarseSemanticProbabilityCloud(ground,offGround,cfg);
+            [aligned,frozen]=localizationSupport.evaluateOverlapGradient(cloud,cloud,zeros(3,1));
+            testCase.verifyGreaterThan(aligned.score,0);
+            testCase.verifyEqual(aligned.gradient,zeros(3,1),AbsTol=1e-10);
+            testCase.verifyLessThan(frozen([1.8;0;0]).score,aligned.score);
         end
 
         function emptyFrameProducesEmptyCloud(testCase)

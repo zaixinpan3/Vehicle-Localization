@@ -1,8 +1,5 @@
 classdef heightProbabilityCloudTest < matlab.unittest.TestCase
-% heightProbabilityCloudTest: Retained height, map lifting, and XYZ D2D.
-    properties (TestParameter)
-        poseAxis = struct('x',1,'y',2,'yaw',3)
-    end
+% Retained height, map lifting and the planar localization marginal.
     methods (TestClassSetup)
         function paths(~)
             setupVehicleLocalization();
@@ -69,51 +66,26 @@ classdef heightProbabilityCloudTest < matlab.unittest.TestCase
             testCase.verifyEqual(queryTemporalStabilityGmmMap(spatial,[1 0],"curb"), ...
                 queryTemporalStabilityGmmMap(planar,[1 0],"curb"),'AbsTol',0);
         end
-        function spatialGradientIncludesCrossCovariance(testCase,poseAxis)
-            moving=heightProbabilityCloudTest.spatialCloud();
-            fixed=heightProbabilityCloudTest.transform(moving,[1.2 -0.7 0.16],5);
-            cfg=heightProbabilityCloudTest.exactHeightConfig(5);
-            pose=[1.1 -0.6 0.12];
-            step=zeros(1,3); step(poseAxis)=1e-6;
-            [~,details]=localizationSupport.scoreSemanticProbabilityCloudAlignment(fixed,moving,pose,cfg);
-            numerical=(localizationSupport.scoreSemanticProbabilityCloudAlignment(fixed,moving,pose+step,cfg)- ...
-                localizationSupport.scoreSemanticProbabilityCloudAlignment(fixed,moving,pose-step,cfg))/(2e-6);
-            testCase.verifyEqual(details.gradient(poseAxis),numerical,'AbsTol',1e-7);
+        function spatialCloudUsesExactXYMarginal(testCase)
+            scan=heightProbabilityCloudTest.spatialCloud();
+            map=heightProbabilityCloudTest.transform(scan,[1.2,-.7,.16],5);
+            query=[1.1;-.6;.12];
+            actual=localizationSupport.evaluateOverlapGradient(map,scan,query);
+            expected=localizationSupport.evaluateOverlapGradient( ...
+                localizationSupport.projectSemanticProbabilityCloud(map,2), ...
+                localizationSupport.projectSemanticProbabilityCloud(scan,2),query);
+            testCase.verifyEqual(actual.score,expected.score);
+            testCase.verifyEqual(actual.gradient,expected.gradient);
+            testCase.verifyEqual(actual.gram,expected.gram);
         end
-        function missingVerticalReferenceUsesExactXYMarginal(testCase)
-            moving=heightProbabilityCloudTest.spatialCloud();
-            fixed=heightProbabilityCloudTest.transform(moving,[1 -2 0.1],100);
-            cfg=semanticGeometryConfig(); cfg.heightMode="auto";
-            [score,details]=localizationSupport.scoreSemanticProbabilityCloudAlignment(fixed,moving,[0.9 -1.9 0.08],cfg);
-            expected=localizationSupport.scoreSemanticProbabilityCloudAlignment(localizationSupport.projectSemanticProbabilityCloud(fixed,2), ...
-                localizationSupport.projectSemanticProbabilityCloud(moving,2),[0.9 -1.9 0.08]);
-            testCase.verifyEqual(score,expected,'AbsTol',0);
-            testCase.verifyEqual(details.height.heightReason,"verticalReferenceUnavailable");
-        end
-        function defaultKeepsHeightWithoutEnablingExperimentalMatcher(testCase)
-            cloud=heightProbabilityCloudTest.spatialCloud();
-            cfg=semanticGeometryConfig(); cfg.heightTranslation=0;
-            [~,details]=localizationSupport.scoreSemanticProbabilityCloudAlignment(cloud,cloud,[0 0 0],cfg);
-            testCase.verifyFalse(details.height.heightUsed);
-            testCase.verifyEqual(details.height.heightReason,"explicitXY");
-        end
-        function heightDistinguishesIdenticalXYDistributions(testCase)
-            cloud=heightProbabilityCloudTest.spatialCloud();
-            wrong=cloud; wrong.components.mean(:,3)=wrong.components.mean(:,3)+2;
-            cfg=heightProbabilityCloudTest.exactHeightConfig(0);
-            xy=localizationSupport.scoreSemanticProbabilityCloudAlignment(wrong,cloud,[0 0 0]);
-            xyz=localizationSupport.scoreSemanticProbabilityCloudAlignment(wrong,cloud,[0 0 0],cfg);
-            testCase.verifyEqual(xy,1,'AbsTol',1e-12);
-            testCase.verifyLessThan(xyz,0.01);
-        end
-        function uncertaintySoftensSmallVerticalMismatch(testCase)
-            cloud=heightProbabilityCloudTest.spatialCloud();
-            shifted=cloud; shifted.components.mean(:,3)=shifted.components.mean(:,3)+0.3;
-            cfg=heightProbabilityCloudTest.exactHeightConfig(0);
-            exact=localizationSupport.scoreSemanticProbabilityCloudAlignment(shifted,cloud,[0 0 0],cfg);
-            cfg.heightStandardDeviation=0.3;
-            tolerant=localizationSupport.scoreSemanticProbabilityCloudAlignment(shifted,cloud,[0 0 0],cfg);
-            testCase.verifyGreaterThan(tolerant,exact);
+        function verticalMismatchPreservesPlanarAlignment(testCase)
+            scan=heightProbabilityCloudTest.spatialCloud();
+            map=scan;map.components.mean(:,3)=map.components.mean(:,3)+2;
+            actual=localizationSupport.evaluateOverlapGradient(map,scan,zeros(3,1));
+            aligned=localizationSupport.evaluateOverlapGradient(scan,scan,zeros(3,1));
+            testCase.verifyEqual(actual.score,aligned.score);
+            testCase.verifyEqual(actual.gradient,zeros(3,1),AbsTol=1e-12);
+            testCase.verifyEqual(map.components.mean(:,3)-scan.components.mean(:,3),2*ones(6,1),AbsTol=1e-12);
         end
         function invalidRetainedCovarianceIsRejected(testCase)
             cloud=distributionRegistrationTest.exampleCloud();
@@ -127,10 +99,6 @@ classdef heightProbabilityCloudTest < matlab.unittest.TestCase
         function covariance=unpack(m)
             a=m.covariance; h=m.heightCovariance;
             covariance=[a(1) a(2) h(1);a(2) a(3) h(2);h(1) h(2) h(3)];
-        end
-        function cfg=exactHeightConfig(height)
-            cfg=semanticGeometryConfig(); cfg.heightMode="xyz";
-            cfg.heightTranslation=height; cfg.heightStandardDeviation=0; cfg.tiltStandardDeviation=0;
         end
         function cloud=spatialCloud()
             cloud=distributionRegistrationTest.exampleCloud();

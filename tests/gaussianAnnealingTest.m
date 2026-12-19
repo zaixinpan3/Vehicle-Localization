@@ -1,4 +1,4 @@
-classdef gaussianAnnealingTest < matlab.unittest.TestCase
+classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest < matlab.unittest.TestCase
     properties (TestParameter)
         poseChannel=struct('positionOnly',[true false],'headingOnly',[false true])
     end
@@ -147,7 +147,7 @@ classdef gaussianAnnealingTest < matlab.unittest.TestCase
 end
 
 function [r,cfg]=runPair(map,scan,q,target,valid)
-    [~,cfg]=analyticalObserverDesign();
+    cfg=freshObserverTestConfig();
     cfg.initialState=zeros(8,1);cfg.initialState([1 4 7])=q;
     if nargin<5,valid=false(2,2);end
     n=size(valid,1);t=(0:n-1)'*.1;z=zeros(n,1);

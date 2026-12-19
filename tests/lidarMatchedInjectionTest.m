@@ -24,17 +24,17 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) lidarMatchedInjectionT
             cfg=freshObserverTestConfig(cfg);r=localizationSupport.runtime(cfg);
             C=eye(8);C=C([1,4,7],:);
             G=[3,.4,1.2;.4,1.1,-.3;1.2,-.3,1.8];pose=zeros(3,1);
-            m=struct('gradient',[.2;-.1;.04],'gram',.3*G,'gramDenominator',.3,'linearizationPose',pose);
-            [rate,a]=localizationSupport.computeLidarMatchedCorrection(m,pose,C,r.lidarMatched);
+            m=struct('gradient',[.2;-.1;.04],'gram',G,'linearizationPose',pose);
+            [~,a]=localizationSupport.computeLidarMatchedCorrection(m,pose,C,r.lidarMatched);
             expected=-r.linearOutputGain(:,1:3)*m.gradient;
-            testCase.verifyEqual(rate,expected,AbsTol=1e-10);
+            testCase.verifyEqual(a.continuousCorrection,expected,AbsTol=1e-10);
             testCase.verifyEqual(a.feedbackGram,G,AbsTol=1e-13);
             stale=r.lidarMatched;stale.unknownOption=1;
             testCase.verifyError(@()localizationSupport.computeLidarMatchedCorrection(m,pose,C,stale), ...
                 'VehicleLocalization:StaleInvariantDesign');
         end
         function oneLeverArmRetainsLateralYawAmbiguity(testCase)
-            f=fixture();m=localizationSupport.buildLidarLineMeasurement([3,0;3,0],[3,0;3,0], ...
+            f=fixture();m=lineMeasurement([3,0;3,0],[3,0;3,0], ...
                 [0,1;0,1],[0;0;0],ones(2,1));
             [~,a]=localizationSupport.computeLidarMatchedCorrection(m,[0;0;0],f.G,f.design);
             testCase.verifyEqual(a.gram.rank,1);
@@ -49,50 +49,40 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) lidarMatchedInjectionT
         end
         function residualIsEvaluatedAtPrediction(testCase)
             f=fixture();pose=[0;.2;0];m=curb(pose);
-            c=localizationSupport.computeLidarMatchedCorrection(m,pose,f.G,f.design);
+            c=localizationSupport.computeLidarMatchedCorrection(m,pose,f.G,f.design,StepSize=.1);
             testCase.verifyLessThan(c(4),0);
             testCase.verifyError(@()localizationSupport.computeLidarMatchedCorrection(curb(zeros(3,1)),pose, ...
                 f.G,f.design),'VehicleLocalization:StaleLidarLinearization');
         end
-        function correlatedCopiesDoNotMultiplyInformation(testCase)
-            f=fixture();single=struct('residual',.2,'jacobian',[0,1,0], ...
-                'weights',1,'linearizationPose',zeros(3,1));
-            duplicate=struct('residual',[.2;.2],'jacobian',[0,1,0;0,1,0], ...
-                'weights',ones(2)/4,'linearizationPose',zeros(3,1));
-            [a,aa]=localizationSupport.computeLidarMatchedCorrection(single,zeros(3,1),f.G,f.design);
-            [b,bb]=localizationSupport.computeLidarMatchedCorrection(duplicate,zeros(3,1),f.G,f.design);
+        function splitWeightsOnCopiesDoNotMultiplyInformation(testCase)
+            f=fixture();pose=zeros(3,1);
+            single=lineMeasurement([0,0],[0,-.2],[0,1],pose,1);
+            duplicate=lineMeasurement(zeros(2),[0,-.2;0,-.2],[0,1;0,1],pose,[.5;.5]);
+            [a,aa]=localizationSupport.computeLidarMatchedCorrection(single,pose,f.G,f.design,StepSize=.1);
+            [b,bb]=localizationSupport.computeLidarMatchedCorrection(duplicate,pose,f.G,f.design,StepSize=.1);
             testCase.verifyEqual(a,b,AbsTol=1e-12);
             testCase.verifyEqual(aa.gram.matrix,bb.gram.matrix,AbsTol=1e-12);
         end
         function changingDirectionsDissipateInANondiagonalMetric(testCase,angle)
             f=rotatedFixture(angle);e=-(f.design.T\f.state);
-            [c,a]=localizationSupport.computeLidarMatchedCorrection(f.measurement,f.G*f.state,f.G,f.design);
-            rate=-2*e.'*f.design.P*(f.design.T\c);
+            [~,a]=localizationSupport.computeLidarMatchedCorrection(f.measurement,f.G*f.state,f.G,f.design);
+            rate=-2*e.'*f.design.P*(f.design.T\a.continuousCorrection);
             testCase.verifyEqual(rate,-2*e.'*a.dissipationMatrix*e,AbsTol=1e-10);
             testCase.verifyLessThanOrEqual(rate,1e-12);
         end
         function implicitStepCannotIncreaseAffineEnergy(testCase,angle)
             f=rotatedFixture(angle);e=-(f.design.T\f.state);
             [c,a]=localizationSupport.computeLidarMatchedCorrection(f.measurement,f.G*f.state,f.G,f.design, ...
-                StepSize=100,Discretization="implicit");
+                StepSize=100);
             after=e-f.design.T\c;
             testCase.verifyLessThanOrEqual(after.'*f.design.P*after,e.'*f.design.P*e+1e-10);
             testCase.verifyLessThanOrEqual(a.jumpMaximumEnergyRatio,1+1e-10);
             testCase.verifyEqual(a.appliedStep,100,AbsTol=0);
         end
-        function explicitStepEnforcesStrictSpectralMargin(testCase,angle)
-            f=rotatedFixture(angle);e=-(f.design.T\f.state);
-            [c,a]=localizationSupport.computeLidarMatchedCorrection(f.measurement,f.G*f.state,f.G,f.design, ...
-                StepSize=100,Discretization="explicit");
-            after=e-f.design.T\c;
-            testCase.verifyEqual(a.explicitStepProduct,1.8,AbsTol=1e-12);
-            testCase.verifyLessThanOrEqual(after.'*f.design.P*after,e.'*f.design.P*e+1e-10);
-            testCase.verifyTrue(a.jumpNonexpansive);
-        end
         function zeroInformationCannotCorrectInvisiblePose(testCase)
-            f=fixture();m=struct('residual',10,'jacobian',zeros(1,3),'weights',1,'linearizationPose',zeros(3,1));
+            f=fixture();m=struct('gradient',zeros(3,1),'gram',zeros(3),'linearizationPose',zeros(3,1));
             [c,a]=localizationSupport.computeLidarMatchedCorrection(m,zeros(3,1),f.G,f.design, ...
-                StepSize=1,Discretization="implicit");
+                StepSize=1);
             testCase.verifyEqual(c,zeros(7,1),AbsTol=0);
             testCase.verifyEqual(a.gram.effectiveDimension,0,AbsTol=0);
             testCase.verifyEqual(a.gram.rank,0);
@@ -110,7 +100,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) lidarMatchedInjectionT
             f=fixture();info=diag([0,1,1e12]);pose=zeros(3,1);
             m=struct('gradient',[0;2;0],'gram',info,'linearizationPose',pose);
             [d,a]=localizationSupport.computeLidarMatchedCorrection(m,pose,f.G,f.design, ...
-                StepSize=1,Discretization="implicit");
+                StepSize=1);
             testCase.verifyEqual(d(4),-8/5,AbsTol=1e-12);
             testCase.verifyEqual(d([1,7]),zeros(2,1),AbsTol=1e-12);
             testCase.verifyTrue(a.jumpNonexpansive);
@@ -137,9 +127,9 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) lidarMatchedInjectionT
         end
         function pointToLineJacobianIncludesRotationAndTranslation(testCase)
             pose=[.2;-.1;.7];points=[2,1;-1,3];map=[3,-1;2,4];normals=[.6,.8;0,1];
-            m=localizationSupport.buildLidarLineMeasurement(points,map,normals,pose,ones(2,1));
+            [~,~,J]=lineMeasurement(points,map,normals,pose,ones(2,1));
             numeric=lineJacobian(points,map,normals,pose);
-            testCase.verifyEqual(m.jacobian,numeric,AbsTol=1e-8);
+            testCase.verifyEqual(J,numeric,AbsTol=1e-8);
         end
         function rapidlySwitchingRankAndDirectionsKeepJumpEnergy(testCase)
             changes=switchingEnergy();
@@ -168,16 +158,16 @@ function f=rotatedFixture(angle)
 end
 
 function m=curb(pose)
-    p=[-2,0;0,0;2,0];m=localizationSupport.buildLidarLineMeasurement(p,p,repmat([0,1],3,1),pose,ones(3,1));
+    p=[-2,0;0,0;2,0];m=lineMeasurement(p,p,repmat([0,1],3,1),pose,ones(3,1));
 end
 
 function J=lineJacobian(points,map,normals,pose)
     J=zeros(size(points,1),3);step=1e-6;
     for k=1:3
         direction=zeros(3,1);direction(k)=step;
-        plus=localizationSupport.buildLidarLineMeasurement(points,map,normals,pose+direction,ones(size(points,1),1));
-        minus=localizationSupport.buildLidarLineMeasurement(points,map,normals,pose-direction,ones(size(points,1),1));
-        J(:,k)=(plus.residual-minus.residual)/(2*step);
+        [~,plus]=lineMeasurement(points,map,normals,pose+direction,ones(size(points,1),1));
+        [~,minus]=lineMeasurement(points,map,normals,pose-direction,ones(size(points,1),1));
+        J(:,k)=(plus-minus)/(2*step);
     end
 end
 
@@ -190,7 +180,7 @@ function changes=switchingEnergy()
         m=struct('gradient',information*p,'linearizationPose',p,'gram',information);
         before=f.design.T\state;
         delta=localizationSupport.computeLidarMatchedCorrection(m,f.G*state,f.G,f.design, ...
-            StepSize=.01+rand,Discretization="implicit");
+            StepSize=.01+rand);
         state=state+delta;after=f.design.T\state;
         changes(k)=after.'*f.design.P*after-before.'*f.design.P*before;
     end

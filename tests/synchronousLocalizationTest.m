@@ -35,7 +35,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) synchronousLocalizatio
             base=run(onboard);
             anchor=base.internalState(2,[1,4,7]).';
             testCase.verifyGreaterThan(norm(anchor-base.diagnostics.intrinsicPrediction(2,[1,4,7]).'),1e-4);
-            f.data.lidar.evaluateResidual=@(k,pose) anchoredResidual(testCase,k,pose,anchor);
+            f.data.lidar.evaluateGradient=@(k,pose) anchoredResidual(testCase,k,pose,anchor);
             fused=run(f);
             testCase.verifyTrue(fused.diagnostics.lidarValid(2));
         end
@@ -94,11 +94,11 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) synchronousLocalizatio
             f.data=rmfield(f.data,'lidar');b=run(f);
             testCase.verifyEqual(a.z,b.z,AbsTol=0);
         end
-        function runtimeResidualProviderUsesTheIntrinsicPrediction(testCase)
+        function gradientProviderUsesTheIntrinsicPrediction(testCase)
             f=fixture(5);f.cfg.initialState(4)=.2;
-            f.data.lidar.evaluateResidual=@lineResidual;
+            f.data.lidar.evaluateGradient=@lineResidual;
             r=run(f);
-            testCase.verifyEqual(r.diagnostics.lidarMatched{2}.representation,"predictedPoseResidual");
+            testCase.verifyEqual(r.diagnostics.lidarMatched{2}.representation,"predictedPoseGradient");
             testCase.verifyLessThan(abs(r.position(end,2)),.002);
         end
         function alignmentNeedsOnlyLateralVelocity(testCase)
@@ -184,7 +184,7 @@ end
 
 function m=lineResidual(~,pose)
     points=[-2,0;0,0;2,0];
-    m=localizationSupport.buildLidarLineMeasurement(points,points,repmat([0,1],3,1),pose,100*ones(3,1));
+    m=lineMeasurement(points,points,repmat([0,1],3,1),pose,100*ones(3,1));
 end
 
 

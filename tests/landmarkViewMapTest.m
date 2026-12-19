@@ -86,7 +86,7 @@ classdef landmarkViewMapTest < matlab.unittest.TestCase
         end
         function rejectsUncalibratedSupportOutsideUnitInterval(t)
             cloud=distributionRegistrationTest.exampleCloud();cloud.components.viewReliability=-ones(cloud.components.numComponents,1);
-            t.verifyError(@()localizationSupport.prepareSemanticOverlapGeometry(cloud,cloud,[0 0 0],semanticGeometryConfig()), ...
+            t.verifyError(@()localizationSupport.evaluateOverlapGradient(cloud,cloud,zeros(3,1)), ...
                 'VehicleLocalization:InvalidViewReliability');
         end
         function preventsSecondCanonicalization(t)

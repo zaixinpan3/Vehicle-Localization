@@ -33,7 +33,12 @@ classdef smallOffsetObserverTest < matlab.unittest.TestCase
             testCase.verifyTrue(v.matchedAuxiliaryGain);
             testCase.verifyTrue(v.operatingSet.assumedInvariant);
             testCase.verifyEqual(v.nominalFusion.vertices,2);
-            testCase.verifyLessThan(v.worstVertexEigenvalue,-.009);
+            testCase.verifyLessThan(v.worstVertexEigenvalue,-c.invariantObserver.margin);
+            % Request an absolute reserve of 0.01 for the stricter design.
+            c.invariantObserver.margin=.01;
+            d=synthesizeMncavInvariantDesign(c);
+            testCase.verifyLessThanOrEqual(d.verification.worstVertexEigenvalue,-c.invariantObserver.margin);
+            testCase.verifyGreaterThanOrEqual(d.verification.minimumEigenvalueP,c.invariantObserver.margin);
         end
         function receiverTransportUsesTheSameGains(testCase)
             c=testCase.Config;original=mncavFullObserverConfig();a=localizationSupport.runtime(c);

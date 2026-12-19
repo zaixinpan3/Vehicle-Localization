@@ -96,7 +96,7 @@ function estimate=integrate(data,cfg,lateral,L,window)
     lidarStrength=nan(n,1);maximumRate=0;
     lidarAudits=cell(n,1);poseGrams=zeros(3,3,n);lidarIncrements=zeros(n,stateCount);
     intrinsicStates=zeros(n,stateCount);invariantAudits=cell(n,1);
-    gramBounds=nan(n,3);poseGramDenominator=ones(n,1);
+    gramBounds=nan(n,3);
     lidarPoseSupport=struct('rank',zeros(n,1),'minimumStrength',zeros(n,1), ...
         'fullPoseSupported',false(n,1),'headingStrengthAfterPosition',zeros(n,1), ...
         'headingSupported',false(n,1),'precisionMeetsFloor',false(n,1), ...
@@ -146,24 +146,18 @@ function estimate=integrate(data,cfg,lateral,L,window)
         if L.valid(k)
             anchor=(eye(stateCount)+dt*B)\(dt*b);
             mapPose=poseJacobian*(x+T*anchor);
-            if L.name=="overlapGradient"
-                timer=tic;
-                [measurement,native,heat]=L.evaluate(k,mapPose);
-                if dt>0 && ~isempty(measurement.sharedClasses)
-                    % Eliminate the motion and GNSS rows once for all scales.
-                    response=(eye(stateCount)+dt*B)\(dt*(P\poseJacobian.'));
-                    [measurement,anchor,trace]=observerInternal.annealQuery( ...
-                        measurement,native,heat,anchor,poseJacobian*T*response,poseJacobian*T, ...
-                        observation(1:3),[G.valid(k),angularValid(k)]);
-                    mapPose=measurement.linearizationPose;
-                    overlapDiagnostics.annealing{k}=trace;
-                end
-                measurement.seconds=toc(timer);
-            else
-                measurement=L.evaluate(k,mapPose);
+            timer=tic;
+            [measurement,native,heat]=L.evaluate(k,mapPose);
+            if dt>0 && ~isempty(measurement.sharedClasses)
+                % Eliminate the motion and GNSS rows once for all scales.
+                response=(eye(stateCount)+dt*B)\(dt*(P\poseJacobian.'));
+                [measurement,anchor,trace]=observerInternal.annealQuery( ...
+                    measurement,native,heat,anchor,poseJacobian*T*response,poseJacobian*T, ...
+                    observation(1:3),[G.valid(k),angularValid(k)]);
+                mapPose=measurement.linearizationPose;
+                overlapDiagnostics.annealing{k}=trace;
             end
-            assert(~isfield(measurement,'pose') && (isfield(measurement,'gradient') || isfield(measurement,'residual')), ...
-                'VehicleLocalization:ExternalLidarPose','LiDAR feedback must be evaluated at the query pose.');
+            measurement.seconds=toc(timer);
             if isfield(measurement,'similarity') && isfield(measurement,'channels')
                 overlapDiagnostics.evaluated(k)=true;overlapDiagnostics.available(k)=measurement.available;
                 overlapDiagnostics.similarity(k)=measurement.similarity;overlapDiagnostics.seconds(k)=measurement.seconds;
@@ -176,12 +170,12 @@ function estimate=integrate(data,cfg,lateral,L,window)
         end
         if L.valid(k)
             [lidarStep,audit,lidarLoss]=localizationSupport.computeLidarMatchedCorrection(measurement,mapPose,poseJacobian, ...
-                lidarInjection,StepSize=dt,Discretization="implicit");
+                lidarInjection,StepSize=dt);
             assert(audit.jumpNonexpansive,'VehicleLocalization:LidarJumpCertificateFailed', ...
                 'The numerical LiDAR jump failed its fixed-metric energy check.');
             lidarAudits{k}=audit;poseGrams(:,:,k)=audit.gram.matrix;
-            S=audit.gram.matrix;poseGramDenominator(k)=audit.gram.denominator;
-            gramBounds(k,:)=[min(eig(S(1:2,1:2))),S(3,3),norm(S(1:2,3))]/poseGramDenominator(k);
+            S=audit.gram.matrix;
+            gramBounds(k,:)=[min(eig(S(1:2,1:2))),S(3,3),norm(S(1:2,3))];
             support=localizationSupport.lidarPoseSupport(audit.gram,cfg);
             for name=string(fieldnames(support)).'
                 lidarPoseSupport.(name)(k)=support.(name);
@@ -227,7 +221,7 @@ function estimate=integrate(data,cfg,lateral,L,window)
     estimate.diagnostics=struct('gnssPoseValid',poseValid,'lidarValid',logical(L.valid(:)),'positionCorrection',correction, ...
         'gnssPositionAtObserverPoint',gnssPosition, ...
         'yawCorrection',yawCorrection, ...
-        'lidarMatched',{lidarAudits},'poseGram',poseGrams,'poseGramDenominator',poseGramDenominator, ...
+        'lidarMatched',{lidarAudits},'poseGram',poseGrams,...
         'lidarIncrement',lidarIncrements, ...
         'lidarGramBounds',gramBounds, ...
         'independentHeadingValid',heading.valid, ...
@@ -269,22 +263,10 @@ function estimate=integrate(data,cfg,lateral,L,window)
     certificate=continuous.continuousCertificate.verification;
     estimate.diagnostics.operatingSet=certificate.operatingSet;
     estimate.diagnostics.nominalFusionLmiVerified=certificate.nominalFusionLmiVerified;
-    singleComponent=xor(velocityRows(:,1),velocityRows(:,2)) | xor(accelerationRows(:,1),accelerationRows(:,2));
-    estimate.diagnostics.motionModesCovered=continuous.continuousCertificate.design.inputs.allowPartialPlanarBlocks || ~any(singleComponent);
-    estimate.diagnostics.directionalLossLmiVerified=certificate.directionalLoss.lmiVerified && estimate.diagnostics.motionModesCovered;
-    if isfield(certificate,'motionDissipation')
-        motion=certificate.motionDissipation;
-        [covered,index]=ismember([velocityRows,accelerationRows,rateValid],motion.masks,'rows');
-        margins=nan(n,1);
-        margins(covered)=motion.margin(index(covered));
-    else
-        % The directional remainder certificate gives one margin for every admitted mask.
-        margins=repmat(continuous.continuousCertificate.design.lambda,n,1);
-        if ~continuous.continuousCertificate.design.inputs.allowPartialPlanarBlocks
-            margins(singleComponent)=NaN;
-        end
-    end
-    estimate.diagnostics.fixedGainMotionDecayMargin=margins;
+    % The common directional bound covers every subset of the five rows.
+    estimate.diagnostics.motionModesCovered=true;
+    estimate.diagnostics.directionalLossLmiVerified=certificate.directionalLoss.lmiVerified;
+    estimate.diagnostics.fixedGainMotionDecayMargin=repmat(continuous.continuousCertificate.design.lambda,n,1);
     if geometry
         % Count independent receiver headings only. A recovered chord adds
         % no independent heading measurement to the window diagnostic.
