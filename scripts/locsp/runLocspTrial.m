@@ -22,7 +22,6 @@ function metrics = runLocspTrial(root,route)
     mapRoute=route;if route<=2,mapRoute=3-route;end
     here=fullfile(root,compose("CR%d",route));mapFolder=fullfile(root,compose("CR%d",mapRoute));
     [map,keypos,keys]=buildMap(mapFolder);d=load(fullfile(here,"prepared.mat"));
-    source=loadSources(here,size(d.scans,1));
     trial=locspTrialConfig(d.antennaOffset);cfg=trial.global;
     [~,cfg]=synthesizeMncavInvariantDesign(cfg);
     lp=designLateralObserverGains(trial.lateral);
@@ -78,7 +77,10 @@ function metrics = runLocspTrial(root,route)
     vel=[cos(psi),-sin(psi);sin(psi),cos(psi)]*[speed(first);packet.lateralVelocity(first)];
     cfg.initialState=[x(1);vel(1);0;x(2);vel(2);0;psi;packet.yawRate(first)];
     [data,lateral]=observerInternal.alignFrameClock(native,packet,cfg,t(ids));
-    data.lidarOverlap=struct('map',map,'sources',{source(ids)},'valid',true(size(ids)),'config',overlapGradientConfig());
+    [path,segment]=integrateRecordedPlanarMotion(t,[speed,packet.lateralVelocity,r],t, ...
+        speedOK & imuOK & packet.velocityValid & packet.yawRateValid);
+    source=loadSources(here,t,path,segment,first);
+    data.lidarOverlap=struct('map',map,'sources',{source},'valid',true(size(ids)),'config',overlapGradientConfig());
     estimate=runFullLocalizationObserver(data,cfg,LateralInputs=lateral);
     [ref,valid]=locspReference(d);delta=estimate.pose-ref(ids,1:3);pos=hypot(delta(:,1),delta(:,2));
     yaw=rad2deg(atan2(sin(delta(:,3)),cos(delta(:,3))));
@@ -115,11 +117,16 @@ function valid=hasRecentPacket(source,t,maximumAge)
     last(t>source(end))=source(end);valid=t-last<=maximumAge;
 end
 
-function sources=loadSources(folder,n)
-    sources=cell(n,1);
-    for first=1:32:n
-        block=load(fullfile(folder,"features",compose("block_%06d.mat",first)),"sources");
-        sources(first:first+numel(block.sources)-1)=block.sources;
+function sources=loadSources(folder,t,path,segment,start)
+% Keep the window across disk blocks, starting at the initialization sweep.
+    window=localizationSourceWindowConfig();history=[];
+    sources=cell(numel(t)-start+1,1);
+    for first=1:32:numel(t)
+        block=load(fullfile(folder,"features",compose("returns_%06d.mat",first)),"sources");
+        for k=max(start,first):first+numel(block.sources)-1
+            [sources{k-start+1},history]=localizationSupport.updateLocalizationSourceWindow( ...
+                block.sources{k-first+1},t(k),path(k,:),history,window,segment(k));
+        end
     end
 end
 
@@ -129,7 +136,7 @@ function [map,keypos,ids]=buildMap(folder)
     keypos=ref(ids,1:2);p=perceptionConfig("LOCSP","offline");names=p.featureNames;
     points=cell(numel(names),numel(ids));n=0;
     for first=1:32:size(ref,1)
-        b=load(fullfile(folder,"features",compose("block_%06d.mat",first)),"points","isKey");
+        b=load(fullfile(folder,"features",compose("returns_%06d.mat",first)),"points","isKey");
         nk=nnz(b.isKey);points(:,n+(1:nk))=b.points(:,b.isKey);n=n+nk;
     end
     cfg=featureMapBuildConfig();cfg.featureNames=names;cfg.frameCalibration=p.frameCalibration;

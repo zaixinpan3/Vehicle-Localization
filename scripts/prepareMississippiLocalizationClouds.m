@@ -44,7 +44,7 @@ function cache=prepareMississippiLocalizationClouds(matchingFolder,options)
         for k=ids
             timer=tic;
             cfg.perception.coarseProbabilityCloud.projectionRotation=tilt.rotation(:,:,k);
-            raw=perceiveCoarseProbabilityCloud(block(k-first+1),cfg.perception);
+            raw=perceiveSemanticReturns(block(k-first+1),cfg.perception);
             [sources{k},history,~,currentSources{k}]=localizationSupport.updateLocalizationSourceWindow(raw,calls.timeSeconds(k),motion(k,:),history,cfg.sourceWindow,motionSegment(k));
             seconds(k)=toc(timer);counts(k)=sources{k}.components.numComponents;
         end
@@ -58,5 +58,5 @@ function cache=prepareMississippiLocalizationClouds(matchingFolder,options)
     cache=struct('sources',{sources},'currentSources',{currentSources},'fixed',fixed,'calls',calls,'cfg',cfg, ...
         'seconds',seconds,'counts',counts,'clockModelId',clockModelId,'tilt',tilt, ...
         'sourceMap',mapFile,'motionSegment',motionSegment,'motionValidityPolicy',"uninterrupted-valid-motion-v1", ...
-        'preparation',"Valid-motion coarse horizons; current scan only when motion is unavailable; no registration");
+        'preparation',"Motion-aligned semantic returns before Gaussian fitting, current scan only without motion");
 end

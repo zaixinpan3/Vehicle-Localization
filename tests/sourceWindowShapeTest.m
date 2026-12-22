@@ -1,91 +1,97 @@
 classdef sourceWindowShapeTest < matlab.unittest.TestCase
-% sourceWindowShapeTest Joint center/shape consistency before temporal fusion.
+% sourceWindowShapeTest Corroboration and weighted scatter of individual returns.
     methods (TestClassSetup)
         function paths(~),setupVehicleLocalization();end
     end
     methods (Test)
-        function colocatedOrthogonalAnisotropicCloudsAreNotConfirmed(t)
-            a=sourceWindowShapeTest.cloud(diag([.04 .001]));b=sourceWindowShapeTest.cloud(diag([.001 .04]));
+        function orthogonalPointSetsWithTheSameCentreDoNotConfirm(t)
+            a=semanticScan([-.4 0 0;.4 0 0]);
+            b=semanticScan([0 -.4 0;0 .4 0]);
             [~,h]=localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[]);
-            [actual,~,details,current]=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 0],h);
-            t.verifyEmpty(actual.components.mean);
-            t.verifyEmpty(current.components.mean);
-            t.verifyEqual(details.shapeRejectedPairs,1);
+            cloud=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 0],h);
+            t.verifyEmpty(cloud.components.mean);
         end
-        function largeScaleConflictCannotUseTheSameCenter(t)
-            a=sourceWindowShapeTest.cloud(.002*eye(2));b=sourceWindowShapeTest.cloud(.2*eye(2));
+
+        function subcellOverlapCrossesSupportAndOutputBoundaries(t)
+            a=semanticScan([.49 .29 0]);b=semanticScan([.51 .31 0]);
             [~,h]=localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[]);
-            [actual,~,d]=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 0],h);
-            t.verifyEmpty(actual.components.mean);
-            t.verifyEqual(d.shapeRejectedPairs,1);
+            [cloud,~,d,now]=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 0],h);
+            t.verifyEqual(d.retainedReturnCount,2);
+            t.verifyEqual(cloud.components.mean,[.49 .29;.51 .31],AbsTol=1e-14);
+            t.verifyEqual(cloud.heightEvidence.available,[false;true]);
+            t.verifyEqual(now.components.mean,b.xyz(1:2),AbsTol=1e-14);
         end
-        function moderateShapeVariationStillConfirms(t)
-            a=sourceWindowShapeTest.cloud(diag([.04 .003]));b=sourceWindowShapeTest.cloud(diag([.05 .004]));
+
+        function nearbyReturnsGetMoreSupportThanDistantOnes(t)
+            a=semanticScan([0 0 0]);
             [~,h]=localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[]);
-            [actual,~,d]=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 0],h);
-            t.verifyEqual(actual.components.detectionFrameCount,2);
-            t.verifyEqual(actual.components.covariance,(a.components.covariance+b.components.covariance)/2,AbsTol=1e-14);
-            t.verifyEqual(d.shapeRejectedPairs,0);
+            near=localizationSupport.updateLocalizationSourceWindow(semanticScan([.02 0 0]),.1,[0 0 0],h);
+            far=localizationSupport.updateLocalizationSourceWindow(semanticScan([.2 0 0]),.1,[0 0 0],h);
+            t.verifyGreaterThan(near.components.temporalStability,far.components.temporalStability);
+            t.verifyGreaterThan(far.components.temporalStability,0);
         end
-        function equivalentShapeAfterOdometryRotationConfirms(t)
-            a=sourceWindowShapeTest.cloud(diag([.04 .001]));b=sourceWindowShapeTest.cloud(diag([.001 .04]));
-            [~,h]=localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[]);
-            [actual,~]=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 pi/2],h);
-            t.verifyEqual(actual.components.detectionFrameCount,2);
-            t.verifyEqual(actual.components.covariance,b.components.covariance,AbsTol=1e-14);
-        end
-        function nearlyRoundShapesDoNotInventAnAxisConflict(t)
-            a=sourceWindowShapeTest.cloud(diag([.01 .009]));b=sourceWindowShapeTest.cloud(diag([.009 .01]));
-            [~,h]=localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[]);
-            [actual,~]=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 0],h);
-            t.verifyEqual(actual.components.detectionFrameCount,2);
-        end
-        function earlierAcquisitionPreventsShapeBridging(t)
-            a=sourceWindowShapeTest.cloud(diag([.04 .001]));
-            b=sourceWindowShapeTest.rotated(a,pi/4);c=sourceWindowShapeTest.rotated(a,pi/2);
-            cfg=localizationSourceWindowConfig();cfg.maximumShapeDistance=.75;
+
+        function uncertaintyGrowsTangentiallyWithRangeAndAge(t)
+            a=semanticScan([3 0 0;30 0 0]);
+            cfg=localizationSourceWindowConfig();
             [~,h]=localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[],cfg);
-            [before,h]=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 0],h,cfg);
-            [after,~,d,current]=localizationSupport.updateLocalizationSourceWindow(c,.2,[0 0 0],h,cfg);
-            t.verifyEqual(before.components.detectionFrameCount,2);
-            t.verifyEqual(after.components.detectionFrameCount,2);
-            t.verifyEmpty(current.components.mean);
-            t.verifyEqual(d.shapeRejectedPairs,1);
+            short=localizationSupport.updateLocalizationSourceWindow(a,.1,[0 0 0],h,cfg);
+            long=localizationSupport.updateLocalizationSourceWindow(a,.4,[0 0 0],h,cfg);
+            S=long.components.covariance;
+            t.verifyEqual(S(1,1,2),S(1,1,1),AbsTol=1e-13);
+            t.verifyGreaterThan(S(2,2,2),S(2,2,1));
+            t.verifyGreaterThan(S(2,2,2),short.components.covariance(2,2,2));
+            t.verifyLessThan(long.components.temporalStability,short.components.temporalStability);
+            t.verifyLessThan(long.components.temporalStability(2),long.components.temporalStability(1));
+            Q=.4*diag(cfg.translationStdMPerSqrtSecond^2+[0,30^2*cfg.yawStdRadPerSqrtSecond^2]);
+            t.verifyEqual(S(:,:,2),.01*eye(2)+Q/2,AbsTol=1e-13);
         end
-        function shapeCompatibilityBreaksAPositionTie(t)
-            a=sourceWindowShapeTest.cloud(diag([.04 .001]));a.components.mean=zeros(2,2);
-            a.components.covariance(:,:,2)=diag([.001 .04]);a.components.semanticName=["trafficSign";"trafficSign"];
-            a.components.mixtureWeight=[.5;.5];a.components.numComponents=2;
-            b=sourceWindowShapeTest.cloud(diag([.001 .04]));
+
+        function multipleReturnsDoNotAverageAwaySharedMotionError(t)
+            a=semanticScan([12 0 1]);dense=semanticScan(repmat(a.xyz,100,1));
             [~,h]=localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[]);
-            [actual,~]=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 0],h);
-            t.verifyEqual(actual.components.covariance,b.components.covariance,AbsTol=1e-14);
-            t.verifyEqual(actual.components.detectionFrameCount,2);
+            ref=localizationSupport.updateLocalizationSourceWindow(a,.2,[0 0 0],h);
+            [~,h]=localizationSupport.updateLocalizationSourceWindow(dense,0,[0 0 0],[]);
+            actual=localizationSupport.updateLocalizationSourceWindow(dense,.2,[0 0 0],h);
+            t.verifyEqual(actual.components.covariance,ref.components.covariance,AbsTol=1e-13);
         end
-        function compatibleShapeCannotOverridePositionFailure(t)
-            a=sourceWindowShapeTest.cloud(diag([.04 .001]));b=a;b.components.mean=[1 0];
+
+        function pooledScatterEqualsDirectWeightedPointMoments(t)
+            cfg=localizationSourceWindowConfig();
+            cfg.translationStdMPerSqrtSecond=0; cfg.yawStdRadPerSqrtSecond=0;
+            % All positions lie on nodes. Repeated positions have unit overlap.
+            a=semanticScan([-.3 -.3 1;.3 -.3 2;0 .3 3],ones(3,1),[1;.6;.7]);
+            b=semanticScan([a.xyz;a.xyz(2,:)],ones(4,1),[.8;.9;.5;.9]);
+            [~,h]=localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[],cfg);
+            [actual,~,~,now]=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 0],h,cfg);
+            xy=[a.xyz(:,1:2);b.xyz(:,1:2)];
+            n0=a.grid.occupancySaturationPointCount;
+            w=[a.probability*(1-exp(-3/n0))/3;b.probability*(1-exp(-4/n0))/4];
+            w=w/sum(w);
+            mu=w.'*xy;delta=xy-mu;
+            S=delta.'*diag(w)*delta+a.grid.regularizationVariance*eye(2);
+            t.verifyEqual(actual.components.mean,mu,AbsTol=1e-13);
+            t.verifyEqual(actual.components.covariance,S,AbsTol=1e-13);
+            t.verifyEqual(now.heightEvidence.mean,b.probability.'*b.xyz/sum(b.probability),AbsTol=1e-13);
+        end
+
+        function repeatedGeometryOutweighsAnIntermittentFeature(t)
+            a=semanticScan([1 0 0;5 0 0]);
             [~,h]=localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[]);
-            [actual,~]=localizationSupport.updateLocalizationSourceWindow(b,.1,[0 0 0],h);
-            t.verifyEmpty(actual.components.mean);
+            [~,h]=localizationSupport.updateLocalizationSourceWindow(a,.1,[0 0 0],h);
+            cloud=localizationSupport.updateLocalizationSourceWindow(semanticScan([1 0 0]),.2,[0 0 0],h);
+            t.verifyEqual(cloud.components.detectionFrameCount,[3;2]);
+            t.verifyGreaterThan(cloud.components.temporalStability(1),cloud.components.temporalStability(2));
         end
-        function invalidShapeConfigurationIsRejected(t)
-            a=sourceWindowShapeTest.cloud(diag([.04 .001]));cfg=localizationSourceWindowConfig();cfg.maximumShapeDistance=NaN;
-            t.verifyError(@()localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[],cfg),'VehicleLocalization:InvalidWindowConfiguration');
-        end
-        function zeroShapeRegularizationIsRejected(t)
-            a=sourceWindowShapeTest.cloud(diag([.04 .001]));cfg=localizationSourceWindowConfig();cfg.shapeVarianceFloor=0;
-            t.verifyError(@()localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[],cfg),'VehicleLocalization:InvalidWindowConfiguration');
-        end
-    end
-    methods (Static)
-        function a=cloud(covariance)
-            a=struct('dimension',2,'frameCalibration',lidarFrameCalibrationConfig(), ...
-                'components',struct('mean',[0 0],'covariance',covariance,'semanticName',"trafficSign", ...
-                'mixtureWeight',1,'numComponents',1));
-        end
-        function a=rotated(a,angle)
-            r=[cos(angle) -sin(angle);sin(angle) cos(angle)];
-            a.components.covariance=r*a.components.covariance*r.';
+
+        function rejectsInvalidUncertaintyAndPitch(t)
+            a=semanticScan([1 0 0]);cfg=localizationSourceWindowConfig();
+            cfg.translationStdMPerSqrtSecond=-.1;
+            t.verifyError(@()localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[],cfg), ...
+                'VehicleLocalization:InvalidWindowConfiguration');
+            cfg=localizationSourceWindowConfig();cfg.supportPitchM=0;
+            t.verifyError(@()localizationSupport.updateLocalizationSourceWindow(a,0,[0 0 0],[],cfg), ...
+                'VehicleLocalization:InvalidWindowConfiguration');
         end
     end
 end

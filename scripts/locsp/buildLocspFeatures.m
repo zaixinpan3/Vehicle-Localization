@@ -9,7 +9,7 @@ function buildLocspFeatures(folder,shard,shards)
     isKey=false(size(valid));isKey(locspMapKeyframes(poses,valid))=true;
     work=fullfile(folder,"features");if ~isfolder(work),mkdir(work);end
     online=perceptionConfig("locsp");offline=perceptionConfig("locsp","offline");
-    starts=1:32:size(d.scans,1);indices=find(~isfile(fullfile(work,compose("block_%06d.mat",starts))));
+    starts=1:32:size(d.scans,1);indices=find(~isfile(fullfile(work,compose("returns_%06d.mat",starts))));
     assert(shard<=shards);indices=indices(mod(indices-1,shards)==shard-1);
     fprintf('%s: %d scans, %d map keyframes, %d feature blocks outstanding.\n',folder,numel(valid),nnz(isKey),numel(indices));
     scans=d.scans;
@@ -28,8 +28,7 @@ function makeBlock(folder,work,scans,pose,isKey,first,online,offline)
         assert(fseek(f,scans(k,2)*12,'bof')==0);
         xyz=fread(f,[3,scans(k,3)],'single=>double').';assert(size(xyz,1)==scans(k,3));
         frame=struct('x',xyz(:,1),'y',xyz(:,2),'z',xyz(:,3));
-        cloud=perceiveCoarseProbabilityCloud(frame,online);
-        sources{k}=localizationSupport.projectSemanticProbabilityCloud(cloud,2);
+        sources{k}=perceiveSemanticReturns(frame,online);
         if isKey(k)
             m=perceiveFrame(frame,offline);
             c=cos(pose(k,3));s=sin(pose(k,3));
@@ -40,6 +39,6 @@ function makeBlock(folder,work,scans,pose,isKey,first,online,offline)
             end
         end
     end
-    filename=fullfile(work,compose("block_%06d.mat",first));
+    filename=fullfile(work,compose("returns_%06d.mat",first));
     tmp=filename+".tmp.mat";save(tmp,"sources","points","isKey","-v7");movefile(tmp,filename);
 end

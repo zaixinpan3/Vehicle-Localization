@@ -1,7 +1,10 @@
 function [d,l,ref,cfg]=mississippiBaselineCalibrationInputs(tmp)
 % Shared calibration-only boundary; no evaluation-period reference enters tuning.
-    prepareMississippiBaselineHorizons(tmp);
-    b=load(fullfile(tmp,'drive2_raw.mat'),'data','lateral','reference');d=b.data;l=b.lateral;ref=b.reference;
+    b=load(fullfile(tmp,'drive2_raw.mat'),'data','lateral','reference','meta');
+    assert(isfield(b.meta,'sourceWindowConfiguration') && ...
+        isequaln(b.meta.sourceWindowConfiguration,localizationSourceWindowConfig()), ...
+        'VehicleLocalization:BaselineCache','Regenerate the drive-2 baseline inputs.');
+    d=b.data;l=b.lateral;ref=b.reference;
     keep=d.highRate.time<40;
     for name=string(fieldnames(d.highRate)).',d.highRate.(name)=d.highRate.(name)(keep,:);end
     for name=string(fieldnames(l)).',l.(name)=l.(name)(keep,:);end

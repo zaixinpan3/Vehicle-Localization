@@ -51,7 +51,7 @@ function report=replayDowntownGnssFreeLocalization(datasetFolder,mapFile,outputF
     for k=1:n
         timerFrame=tic;frame=loadPointCloudFrame(fullfile(datasetFolder,'pointClouds.mat'),ids(k));[frame,deskewApplied(k)]=deskewDowntownMotionFrame(frame,inputs);
         frame=mountDowntownReferenceFrame(frame,p.frameCalibration);
-        current=perceiveCoarseProbabilityCloud(frame,sourceSettings.perception);
+        current=perceiveSemanticReturns(frame,sourceSettings.perception);
         [sources{k},history]=localizationSupport.updateLocalizationSourceWindow(current,t(k),motion(k,:),history,sourceSettings.sourceWindow,motionSegment(k));
         timings(k,1)=toc(timerFrame);
         if mod(k,25)==0 || k==n,fprintf('overlap sources %s %d/%d\n',datasetFolder,k,n);end

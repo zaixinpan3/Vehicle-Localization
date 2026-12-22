@@ -16,9 +16,14 @@ function cloud=applyCurbBoundaryScatter(cloud,cfg)
         original=n.'*c.covariance(:,:,id)*n;
         desired=max(cfg.minimumNormalVariance,min(original,normalVariance));
         L=t*t.'+sqrt(desired/original)*(n*n.');S=L*c.covariance(:,:,id)*L.';
-        c.covariance(:,:,id)=(S+S.')/2;c.invCovariance(:,:,id)=S\eye(2);
-        c.determinant(id)=det(S);c.logNormalizationConstant(id)=-log(2*pi)-.5*log(det(S));
-        L3=blkdiag(L,1);c.covarianceXYZ(:,:,id)=L3*c.covarianceXYZ(:,:,id)*L3.';
+        c.covariance(:,:,id)=(S+S.')/2;
+        if isfield(c,'invCovariance')
+            c.invCovariance(:,:,id)=S\eye(2);
+            c.determinant(id)=det(S);c.logNormalizationConstant(id)=-log(2*pi)-.5*log(det(S));
+        end
+        if isfield(c,'covarianceXYZ')
+            L3=blkdiag(L,1);c.covarianceXYZ(:,:,id)=L3*c.covarianceXYZ(:,:,id)*L3.';
+        end
     end
     cloud.components=c;
     cloud.curbGeometryModel="withinSelectedPillarBoundaryFitWithLocalNormalScatter";

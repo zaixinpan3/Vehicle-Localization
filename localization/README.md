@@ -351,6 +351,46 @@ $W_G=I_G(I_G+\lambda_GI_2)^{-1}$, $\lambda_G>0$.
 The nominal synthesis below assumes $W_G=wI_2$, with fixed $w\in[0,1]$.
 The case $w=0$ is a separately declared no-GNSS design. Mere packet availability does not imply isotropy or the chosen nominal information strength.
 
+### Temporal support for semantic returns
+
+For consecutive frames, pass `perceiveSemanticReturns` output to
+`localizationSupport.updateLocalizationSourceWindow` in acquisition order.
+The window holds up to $F=5$ original scans spanning at most 0.45 s.
+Cumulative odometry (metres, radians) brings each scan into the latest
+vehicle frame. Segment zero clears history and uses the current scan alone.
+A new segment starts with an empty window and requires fresh confirmation.
+
+A transformed point $i$ has a rotated range vector $r_i$, age $\tau_i$ and
+bilinear weights $\phi_{ib}$ on four nodes of a grid with pitch $h$. The
+displacement covariance and reliability are
+
+$$
+Q_i=\tau_i\big(q_p I+q_\psi (Jr_i)(Jr_i)^\top\big),\qquad
+a_i=\det(I+Q_i/h^2)^{-1/2}.
+$$
+
+`localizationSourceWindowConfig` stores the square roots of the nominal
+variance rates. For each class, scan $f$ contributes the maximum
+$V_{fb}=\max_{j\in f}a_j\phi_{jb}$ at each occupied node and zero elsewhere.
+Return $i$ from scan $f_i$ receives support only from other scans,
+
+$$
+s_i=\frac{a_i}{F-1}\sum_{f\ne f_i}\sum_b\min(\phi_{ib},V_{fb}).
+$$
+
+Each scan contributes at most one vote because the footprint has unit mass.
+Two earlier scans can sustain a feature through a miss. Repeated clutter can
+also survive. Compressing node keys costs $O(N\log N)$ for $N$ returns.
+Accumulation and lookup take $O(FN)$ time and $O(N)$ working storage.
+
+In each class and output cell, keep points with $s_i>0$. For $n_f$ retained
+points from scan $f$, a point of pillar evidence $p_i$ contributes mass
+$p_i s_i(1-\exp(-n_f/6))/n_f$. Fit the weighted horizontal mean and scatter,
+then add the weighted average of $Q_i$ after geometric regularization.
+`prepareLocalFeatures` applies `temporalStability` once to recover relative
+component masses. Only current returns supply height. Rebuild caches of
+per-scan Gaussians from the recorded points before replay.
+
 ### Semantic overlap field
 
 For each admitted class, let the fixed and source distributions have component means $m_i,\mu_j$, positive covariances $P_i,Q_j$, and nonnegative weights $u_i,v_j$. Class balancing and evidence weighting determine these weights. At query pose $q_\pi=[t^\top,\chi]^\top$ put

@@ -70,7 +70,8 @@ function [data,lateral,reference,meta]=inputs(drive,tmp,ld,lc,cfg)
     rawPath=fullfile(tmp,"drive"+drive+"_raw.mat");
     if isfile(rawPath)
         raw=load(rawPath,'data','lateral','reference','meta');
-        if isfield(raw.data,'gnssHeading')
+        if isfield(raw.data,'gnssHeading') && isfield(raw.meta,'sourceWindowConfiguration') && ...
+                isequaln(raw.meta.sourceWindowConfiguration,localizationSourceWindowConfig())
             data=raw.data;lateral=raw.lateral;reference=raw.reference;meta=raw.meta;
             if drive==2,[data,lateral,reference]=holdout(data,lateral,reference);end
             return
@@ -96,6 +97,8 @@ function [data,lateral,reference,meta]=inputs(drive,tmp,ld,lc,cfg)
             covered=false(height(poses),1);
             for j=1:numel(chunks)
                 block=load(fullfile(chunks(j).folder,chunks(j).name));assert(isequaln(block.configuration,names),'VehicleLocalization:BaselineCache','Feature configuration changed.');
+                assert(isfield(block.sources{1},'xyz'),'VehicleLocalization:BaselineCache', ...
+                    'Rebuild feature blocks with prepareMississippiBaselineChunk for point-level aggregation.');
                 ids=block.first:block.last;assert(~any(covered(ids)));covered(ids)=true;observations.pointsByFeatureFrame(:,ids)=block.points;sources(ids)=block.sources;
             end
             assert(all(covered),'VehicleLocalization:BaselineCache','Complete feature coverage required.');
@@ -109,6 +112,11 @@ function [data,lateral,reference,meta]=inputs(drive,tmp,ld,lc,cfg)
     data=struct('highRate',h,'gnss',struct('time',g.time,'position',[g.x,g.y],'information',I,'valid',logical(g.valid),'delay',0),'lidarOverlap',struct('time',cache.calls.timeSeconds,'map',cache.fixed,'sources',{cache.sources},'valid',true(n,1),'config',overlapGradientConfig()));
     data.gnssHeading=jsondecode(headingJson);
     [data,lateral]=localizationSupport.synchronizeLocalizationInputs(data,l,cfg);[ok,ids]=ismember(data.highRate.time,cache.calls.timeSeconds);assert(all(ok));reference=ref(ids,:);
+    meta.sourceWindowConfiguration=localizationSourceWindowConfig();
+    if drive==2
+        data=prepareMississippiBaselineHorizons(data,lateral,meta.sourceWindowConfiguration);
+        meta.sourceMotionIntegration="Frame-aligned measured wheel/lateral/gyro motion on uninterrupted segments";
+    end
     save(rawPath,'data','lateral','reference','meta','-v7.3');
     if drive==2,[data,lateral,reference]=holdout(data,lateral,reference);end
     meta.mapQueryProtocol="All-frame same-pass reference map; localizes measured-motion sources; not independent survey accuracy";

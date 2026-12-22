@@ -122,7 +122,7 @@ function report=runMncavVdbLocalization(datasetFolder,mapFile,interfaceFile,outp
             frameTimer=tic;cfg=sourceConfig;cfg.perception.coarseProbabilityCloud.projectionRotation=inputs.tilt(:,:,idx(k));
             frame=store.pointClouds(1,frames(k));frame=struct('x',frame.x,'y',frame.y,'z',frame.z);
             frame=reframeLidarForCalibration(frame,physicalCalibration,cfg.perception.frameCalibration);
-            current=perceiveCoarseProbabilityCloud(frame,cfg.perception);
+            current=perceiveSemanticReturns(frame,cfg.perception);
             [clouds{k},window]=localizationSupport.updateLocalizationSourceWindow(current,t(k),motion(k,:),window,cfg.sourceWindow,motionSegment(k));
             seconds(k)=toc(frameTimer);
             if mod(k,100)==0 || k==n,fprintf('overlap sources %d/%d\n',k,n);end

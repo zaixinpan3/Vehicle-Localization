@@ -9,29 +9,29 @@ classdef relativeHeightAssociationTest < matlab.unittest.TestCase
     end
     methods (Test)
         function currentHeightDoesNotMixDifferentVerticalOrigins(testCase)
-            [~,old]=scene();
-            current=old;current.components.meanXYZ(:,3)=current.components.meanXYZ(:,3)+2;
+            old=returns();
+            current=old;current.xyz(:,3)=current.xyz(:,3)+2;
             [~,history]=localizationSupport.updateLocalizationSourceWindow(old,0,[0 0 0],[]);
             [pooled,~,~,confirmed]=localizationSupport.updateLocalizationSourceWindow(current,.1,[0 0 0],history);
-            testCase.verifyEqual(pooled.components.mean,current.components.mean,AbsTol=1e-12);
-            testCase.verifyEqual(pooled.heightEvidence.mean,current.components.meanXYZ,AbsTol=0);
-            testCase.verifyEqual(confirmed.heightEvidence.mean,current.components.meanXYZ,AbsTol=0);
+            testCase.verifyEqual(pooled.components.mean,current.xyz(:,1:2),AbsTol=1e-12);
+            testCase.verifyEqual(pooled.heightEvidence.mean,current.xyz,AbsTol=0);
+            testCase.verifyEqual(confirmed.heightEvidence.mean,current.xyz,AbsTol=0);
             testCase.verifyEqual(pooled.heightEvidence.scope,"currentAcquisitionOnly");
         end
         function missingCurrentScanDoesNotReuseStaleHeight(testCase)
-            [~,cloud]=scene();
+            cloud=returns();
             [~,history]=localizationSupport.updateLocalizationSourceWindow(cloud,0,[0 0 0],[]);
             [~,history]=localizationSupport.updateLocalizationSourceWindow(cloud,.1,[0 0 0],history);
-            missing=localizationSourceWindowTest.empty(cloud);
+            missing=semanticScan(zeros(0,3));
             [pooled,~]=localizationSupport.updateLocalizationSourceWindow(missing,.2,[0 0 0],history);
             testCase.verifyEqual(pooled.components.numComponents,6);
             testCase.verifyFalse(any(pooled.heightEvidence.available));
         end
-        function reorderedCurrentObservationsKeepTrackHeightAligned(testCase)
-            [~,cloud]=scene();current=subsetScene(cloud,6:-1:1);
+        function reorderedCurrentReturnsKeepCellHeightAligned(testCase)
+            cloud=returns();current=semanticScan(flipud(cloud.xyz),flipud(cloud.semanticId));
             [~,history]=localizationSupport.updateLocalizationSourceWindow(cloud,0,[0 0 0],[]);
             [pooled,~]=localizationSupport.updateLocalizationSourceWindow(current,.1,[0 0 0],history);
-            testCase.verifyEqual(pooled.heightEvidence.mean,cloud.components.meanXYZ,AbsTol=0);
+            testCase.verifyEqual(pooled.heightEvidence.mean,cloud.xyz,AbsTol=1e-14);
         end
         function croppingKeepsHeightIndicesAligned(testCase)
             [fixed,~]=scene();
@@ -62,11 +62,7 @@ function [fixed,moving]=scene()
     fixed=struct('components',f,'frameCalibration',moving.frameCalibration);
 end
 
-function cloud=subsetScene(cloud,ids)
-    c=cloud.components;
-    for field=["mean","meanXYZ","semanticName","mixtureWeight","heightAvailable"]
-        c.(field)=c.(field)(ids,:);
-    end
-    c.covariance=c.covariance(:,:,ids);c.covarianceXYZ=c.covarianceXYZ(:,:,ids);
-    c.numComponents=numel(ids);cloud.components=c;
+function scan=returns()
+    [~,cloud]=scene();
+    scan=semanticScan(cloud.components.meanXYZ,[1;1;1;1;2;2]);
 end
