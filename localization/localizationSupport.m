@@ -230,7 +230,7 @@ classdef localizationSupport
                 cfg.iss.minimumPositionStrength,cfg.iss.minimumHeadingStrength], ...
                 {'double'},{'real','finite','positive'});
             validateattributes([cfg.iss.maximumSpeed,cfg.iss.maximumAcceleration,cfg.maximumBodyYawRate],{'double'},{'real','finite','nonnegative'});
-            inputs=struct('architecture',"regional-endpoints-v7",'theta',z.theta, ...
+            inputs=struct('architecture',"joint-sensor-endpoints-v8",'theta',z.theta, ...
                 'lambda',z.lambda,'margin',z.margin,'solver',z.solver, ...
                 'iss',cfg.iss,'bodyYawRateBound',cfg.maximumBodyYawRate);
             validateattributes(z.mapCurvatureLoss,{'double'},{'real','finite','scalar','nonnegative'});
@@ -247,34 +247,57 @@ classdef localizationSupport
             if cfg.maximumBodyYawRate==0,selection="zero-rate";end
             inputs=localizationSupport.invariantInputs(cfg);
             z=cfg.invariantObserver;
-            floors=min(localizationSupport.poseSourceBounds(cfg),[],2);
+            strengths=localizationSupport.poseSourceBounds(cfg);
             gram=regionalMotionGram(inputs);
             options=observerInternal.globalSolverOptions(z.solver);
             yalmip('clear');
-            % Y=t*P and b=t*budget. The unit ceiling makes the common
-            % strict reserve relative to the largest metric eigenvalue.
+            % Normalize the joint disturbance operator [Y,t*I], Y=t*P.
+            % Both information bounds constrain the same deployed metric.
             Yp=sdpvar(3,3,'symmetric');Ypsi=sdpvar(2,2,'symmetric');
             Y=blkdiag(Yp,Yp,Ypsi);
-            t=sdpvar(1);slack=sdpvar(1);b=sdpvar(3,1);
+            t=sdpvar(1);p=sdpvar(1);m=sdpvar(1);
+            common=sdpvar(1);joint=sdpvar(1);b=sdpvar(3,1);
             I=eye(8);C=I([1,4,7],:);
-            % Leave a relative solver tolerance on the absolute reserve.
-            % Check the requested value on the unscaled matrices below.
-            constraints=[t>=0,slack>=t*(1+1e-4)*z.margin,diag(b)>=t*gram,Y>=slack*I,Y<=I];
-            target=t*(C.'*diag(2*floors-inputs.mapCurvatureLoss)*C-z.lambda*I) ...
+            % Leave numerical room in normalized coordinates before unscaling.
+            guard=t*z.margin+sqrt(eps);
+            constraints=[t>=0,m>=guard,m*I<=Y,Y<=p*I,[1+p,t;t,1-p]>=0, ...
+                diag(b)>=t*gram,common>=z.lambda*t+guard,joint>=common];
+            safe=t*C.'*diag(2*min(strengths,[],2)-z.mapCurvatureLoss)*C ...
                 -diag([0;b(2:3);0;b(2:3);b(1);0]);
+
+            % With c units of heading reserve, a complete pair retains
+            % c/(U^2+c) of its dissipation. Both SDP variables include t.
+            speed=[inputs.iss.maximumSpeed/z.theta;inputs.iss.maximumAcceleration/z.theta^2];
+            cost=sdpvar(2,1);credit=sdpvar(2,1);
+            constraints=[constraints,cost>=0,credit>=0];
+            for k=1:2
+                u=speed(k);
+                constraints=[constraints,[t*u^2+cost(k),t*u;t*u,t-credit(k)]>=0]; %#ok<AGROW>
+            end
+            % Complete pairs leave only the heading part of the remainder.
+            % With zero cost and credit, this loss is covered by b(1).
+            heading=sum(cost)+t*(z.headingRadiusRad/4)^2*sum(speed.^2);
+            full=t*C.'*diag(2*strengths(:,3)-z.mapCurvatureLoss)*C ...
+                +(2/z.theta)*diag([0;credit;0;credit;-heading;t]);
             coupling=localizationSupport.yawCouplingBound(cfg);
             for rate=unique([0,cfg.maximumBodyYawRate])
                 A=localizationSupport.fusionMatrices(cfg,[rate,rate^2,coupling,0]);
-                constraints=[constraints,target-Y*A-A.'*Y>=slack*I]; %#ok<AGROW>
+                drift=Y*A+A.'*Y;
+                constraints=[constraints,safe-drift>=common*I,full-drift>=joint*I]; %#ok<AGROW>
             end
-            result=optimize(constraints,-slack,options);
-            assert(ismember(result.problem,[0,4]) && value(t)>0 && value(slack)>0, ...
-                'VehicleLocalization:InfeasibleInvariantDesign','Regional endpoint solve failed: %s.',result.info);
-            budget=value(b)/value(t);
-            % Cover roundoff in the budget cone before checking both endpoints.
+            % Minimize the full-sensor disturbance bound under subsequent
+            % arbitrary switching. Rescale all factors equally for the solver.
+            factors=[m;common;2*joint-common]/sqrt(z.margin);
+            result=optimize(constraints,-geomean(factors),options);
+            scale=value(t);
+            assert(ismember(result.problem,[0,4]) && isfinite(scale) && scale>0 && value(m)>0, ...
+                'VehicleLocalization:InfeasibleInvariantDesign','Joint endpoint solve failed: %s.',result.info);
+            budget=value(b)/scale;
             budget=budget+max(0,-min(eig(diag(budget)-gram)))+32*eps(max(1,norm(budget)));
-            design=struct('P',value(Y)/value(t),'lambda',z.lambda, ...
-                'inputs',inputs,'scaleSelection',selection,'motionBudget',budget,'solverStatus',result.problem,'solverInfo',string(result.info));
+            design=struct('P',value(Y)/scale,'lambda',z.lambda, ...
+                'inputs',inputs,'scaleSelection',selection,'motionBudget',budget, ...
+                'motionHeadingCost',max(value(cost)/scale,0), ...
+                'solverStatus',result.problem,'solverInfo',string(result.info));
             design.verification=localizationSupport.verifyInvariantDesign(design,cfg);
             assert(design.verification.certified,'VehicleLocalization:InfeasibleInvariantDesign', ...
                 'Recovered metric fails the regional certificate (endpoint maximum %.9g).', ...
@@ -301,19 +324,36 @@ classdef localizationSupport
             coversMotion=min(eig(diag(budget)-gram))>=-32*eps(max(1,norm(gram)));
             sourceWorst=-inf(1,size(strengths,2));
             nominalWorst=sourceWorst;
+            % Reconstruct the complete-block credits directly from the
+            % physical heading allocations, independent of the solver slacks.
+            cost=design.motionHeadingCost;
+            validateattributes(cost,{'double'},{'real','finite','nonnegative','size',[2,1]});
+            speed=[inputs.iss.maximumSpeed/z.theta;inputs.iss.maximumAcceleration/z.theta^2];
+            credit=ones(2,1);
+            active=speed>0;
+            credit(active)=cost(active)./(cost(active)+speed(active).^2);
+            motion=(2/z.theta)*[0;credit;0;credit;-sum(cost);1];
+            motion(7)=motion(7)-gram(1,1);
+            ix=[1,4,7];
+            safe=diag(loss);
+            safe(ix,ix)=safe(ix,ix)-2*diag(min(strengths,[],2));
+            full=-diag(motion);
+            full(ix,ix)=full(ix,ix)-diag(2*strengths(:,3)-inputs.mapCurvatureLoss);
+            safeWorst=-Inf;jointWorst=-Inf;
             for r=rates
                 A=localizationSupport.fusionMatrices(cfg,[r,r^2,coupling,0]);
                 M=P*A+A.'*P+z.lambda*eye(8);
+                safeWorst=max(safeWorst,max(eig(M+safe)));
+                jointWorst=max(jointWorst,max(eig(M+full)));
                 for k=1:numel(sourceWorst)
                     bound=M;
-                    ix=[1,4,7];
                     bound(ix,ix)=bound(ix,ix)-2*diag(strengths(:,k));
                     bound=(bound+bound.')/2;
                     nominalWorst(k)=max(nominalWorst(k),max(eig(bound)));
                     sourceWorst(k)=max(sourceWorst(k),max(eig(bound+diag(loss))));
                 end
             end
-            worst=max(sourceWorst);
+            worst=max([sourceWorst,safeWorst,jointWorst]);
             vertices=numel(rates);count=vertices;
             eigenvalues=eig((P+P.')/2);
             metricValid=min(eigenvalues)>0 && design.lambda==z.lambda ...
@@ -321,12 +361,29 @@ classdef localizationSupport
             reserve=min(min(eigenvalues),-worst);
             valid=metricValid && coversMotion && reserve>=z.margin;
             nominalValid=metricValid && max(nominalWorst)<0;
+            % For Y=t*P choose t so norm([Y,t*I])=1. The endpoint margins
+            % then act on the same disturbance scale for every metric.
+            normalizer=hypot(1,max(eigenvalues));
+            m=min(eigenvalues)/normalizer;
+            common=(z.lambda-max(safeWorst,jointWorst))/normalizer;
+            joint=(z.lambda-jointWorst)/normalizer;
+            performance=struct('certified',valid,'matrixInequalities',count, ...
+                'totalEndpointInequalities',2*count, ...
+                'metricFloor',m,'commonRate',common,'fullRate',joint, ...
+                'commonEnergyDecayPerSecond',z.theta*common/2, ...
+                'fullEnergyDecayPerSecond',z.theta*joint/2, ...
+                'planarRetention',credit,'motionDiagonal',motion, ...
+                'commonDisturbanceFactor',Inf,'fullDisturbanceFactor',Inf);
+            if valid
+                performance.commonDisturbanceFactor=2/(common*sqrt(m));
+                performance.fullDisturbanceFactor=2/sqrt(m*common*(2*joint-common));
+            end
             yawRateGain=NaN;
             if valid
                 % The rate diagonal of the inverse is the reciprocal Schur pivot.
                 yawRateGain=1/(P(8,8)-(P(7,8)/sqrt(P(7,7)))^2);
             end
-            scope="Local continuous-time certificate for the physical pose and motion outputs, conditional on the configured map curvature loss, heading radius, planar measurement modes, operating domain and small disturbances under complete GNSS, informative LiDAR, or their combination. The lateral design domain and the sampled observer require separate checks.";
+            scope="Local continuous-time bounds require the configured pose floor, heading radius, operating domain and small disturbances. The full-sensor bound requires informative LiDAR, complete GNSS pose and all five motion rows. The lateral design domain and the sampled observer require separate checks.";
             if inputs.headingRadiusRad==0
                 scope="Algebraic gain and motion-margin certificate at zero heading radius. Local pose-neighborhood ISS requires a positive heading radius.";
             end
@@ -342,7 +399,7 @@ classdef localizationSupport
                     'worstEigenvalue',struct('gnssOnly',nominalWorst(1),'lidarOnly',nominalWorst(2),'both',nominalWorst(3))), ...
                 'directionalLoss',struct('lmiVerified',valid,'diagonal',loss, ...
                     'worstEigenvalue',struct('gnssOnly',sourceWorst(1),'lidarOnly',sourceWorst(2),'both',sourceWorst(3))), ...
-                'additionalOutputCount',4,'matchedAuxiliaryGain',true, ...
+                'multiSensor',performance,'additionalOutputCount',4,'matchedAuxiliaryGain',true, ...
                 'yawRateGainPerSecond',yawRateGain,'independentYawRateCorrection',true, ...
                 'upstreamYawRateRequired',false,'allAuxiliaryOutputsRequired',false,'scope',scope);
         end
