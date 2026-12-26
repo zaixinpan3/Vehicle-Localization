@@ -31,22 +31,22 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % Optional LateralInputs.velocityValid gates the velocity-dependent innovations.
 % Low-speed wheel/gyro packets enter through the same motion innovations.
 % LiDAR remains available without velocity aiding, including at standstill.
-% Directional fusion combines the calibrated class scores in a product.
-% The native update and all continuation scales use the same class metric.
+% Scan mass fractions weight the calibrated class scores at every scale.
+% Each Gaussian pair contributes its supported directional precision.
 % diagnostics.lidarMatched{k}.poseAscent is the positive score gradient.
 % Each scan uses a single coarse-to-fine Gaussian continuation. All scales
 % share one prediction and one crop. Only the native score updates the state.
 % InformationWindow > 0 (s) reports transported pose information and actual
 % motion coverage on trailing windows. This diagnostic does not change the observer.
 % diagnostics.poseGram is the sampled LiDAR metric at the final query.
-% A higher native score can replace the local endpoint only if neither
-% available pose residual grows (lever-arm corrected position and short-arc
-% heading, using the same targets as the joint update). With neither
-% observation, the native score alone selects the endpoint.
-% diagnostics.lidarOverlap.annealing records scales, the local endpoint
-% (initialEndpoint) and the native endpoint scores.
-% seedIndex 0 retains the onboard query. Indices 1, 2 and 3 identify the
-% refined prediction, semantic centroid fit and covariance axis fit.
+% Selection compares native endpoint scores less the minimum extra cost
+% in directions with measured body velocity or yaw rate. No available
+% GNSS residual may grow relative to the local endpoint.
+% diagnostics.lidarOverlap.annealing records scales, initialEndpoint,
+% native endpoint scores, motionWork and the selected query.
+% seedIndex 0 retains the onboard query. Indices 1 and 2 indicate the
+% annealed prediction and centroid fit, 3 and 4 the two orientations of
+% the covariance axis, and 5 the propagated pose before onboard correction.
 % diagnostics.lidarIncrement is the physical state increment attributable to
 % LiDAR at the joint solution, with one row per epoch.
     arguments

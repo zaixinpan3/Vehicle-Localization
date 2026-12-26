@@ -25,8 +25,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest 
             [~,~,heat]=localizationSupport.evaluateOverlapGradient(map,scan,truth,settings);
             sigma=2000;
             gap=heat.evaluate(sigma,truth).score-heat.evaluate(sigma,truth+[1;0;0]).score;
-            rho=1/(pi*settings.localMapRadius^2);
-            tc.verifyEqual(16*pi*rho*sigma^4*gap,1,AbsTol=.002);
+            tc.verifyEqual(4*sigma^2*(1+2*sigma/settings.localMapRadius)*gap,1,AbsTol=.002);
         end
         function symmetricHeatRecalibratesEveryScale(tc)
             [map,scan,truth]=scene();
@@ -47,7 +46,22 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest 
             pose=truth+[1;-1;pi+.1];
             [~,~,heat]=localizationSupport.evaluateOverlapGradient(map,scan,pose);
             tc.verifyEqual(heat.axisSeed,[pose(1:2);truth(3)+pi],AbsTol=1e-12);
+            tc.verifyEqual(heat.axisPoses(:,2),truth+[0;0;2*pi],AbsTol=1e-12);
             tc.verifyEqual(heat.seed,truth+[0;0;2*pi],AbsTol=1e-12);
+        end
+        function translationVotesSurviveAPartialMapView(tc)
+            [map,scan,truth]=scene();
+            c=map.components;
+            c.mean=[c.mean;c.mean(1,:)+[25 -10]];
+            c.semanticName=[c.semanticName;c.semanticName(1)];
+            c.covariance=cat(3,c.covariance,c.covariance(:,:,1));
+            c.mixtureWeight=[c.mixtureWeight;.1];
+            c.repeatability=ones(5,1);c.numComponents=5;map.components=c;
+            [~,~,a]=localizationSupport.evaluateOverlapGradient(map,scan,truth+[2;1;.1]);
+            [~,~,b]=localizationSupport.evaluateOverlapGradient(map,scan,truth+[-1;2;-.2]);
+            tc.verifyGreaterThan(norm(a.seed(1:2)-truth(1:2)),1);
+            tc.verifyEqual(a.axisPoses(:,1),truth,AbsTol=1e-12);
+            tc.verifyEqual(b.axisPoses,a.axisPoses,AbsTol=1e-12);
         end
         function singleClassRetainsUnresolvedYawAtCoarsestScale(tc)
             [map,scan,truth]=scene();
@@ -65,6 +79,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest 
             trace=d.annealing{2};
             [~,native]=localizationSupport.evaluateOverlapGradient(map,scan,start);
             tc.verifyTrue(trace.accepted);
+            tc.verifyEqual(trace.motionWork,0);
             tc.verifyEqual(trace.widths([1,end]),[Inf,0]);
             tc.verifyEqual(native(r.pose(2,:).').score,trace.refinedEndpointScore,AbsTol=1e-10);
             tc.verifyGreaterThan(trace.refinedEndpointScore,trace.initialEndpointScore);
@@ -122,6 +137,30 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest 
             r=runPair(map,scan,truth);
             tc.verifyEqual(r.pose(2,:).',truth,AbsTol=1e-11);
             tc.verifyEmpty(r.diagnostics.lidarOverlap.annealing{1});
+        end
+        function endpointChargesOnlyMeasuredMotionDirections(tc)
+            % A single compact target lies almost across the measured axis.
+            point=struct('mean',[0 0],'covariance',.01*eye(2),'semanticName',"pole", ...
+                'mixtureWeight',1,'numComponents',1,'repeatability',1);
+            scan=struct('components',point,'frameCalibration',lidarFrameCalibrationConfig());
+            map=scan;
+            q=[3;0;0];
+            [p,native,heat]=localizationSupport.evaluateOverlapGradient(map,scan,q);
+            M=[.4 .03 0;.03 .2 0;0 0 .13];
+            joint=@(D)observerInternal.annealQuery(p,native,heat,zeros(3,1), ...
+                M,eye(3),zeros(3,1),[false false],D);
+            [~,~,held]=joint(eye(3));
+            D=[.1 sqrt(.99) 0];
+            [selected,~,free]=joint(D);
+            endpoint=q+M*((eye(3)+selected.gram*M)\ ...
+                (selected.gram*(selected.linearizationPose-q)-selected.gradient));
+            H=M\eye(3)+p.gram;
+            d=D*(endpoint-free.initialEndpoint);
+            tc.verifyFalse(held.accepted);
+            tc.verifyTrue(free.accepted);
+            tc.verifyGreaterThan(free.motionWork,0);
+            tc.verifyEqual(free.motionWork,.5*d^2/(D*(H\D.')),AbsTol=1e-10);
+            tc.verifyGreaterThan(free.refinedEndpointScore-free.motionWork,free.initialEndpointScore);
         end
         function preservedPredictionWinsAnExactTie(tc)
             [map,scan,~]=scene();

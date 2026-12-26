@@ -151,9 +151,12 @@ function estimate=integrate(data,cfg,lateral,L,window)
             if dt>0 && ~isempty(measurement.sharedClasses)
                 % Eliminate the motion and GNSS rows once for all scales.
                 response=(eye(stateCount)+dt*B)\(dt*(P\poseJacobian.'));
+                % Select the body directions with measured velocity or yaw rate.
+                D=[cos(x(7)) sin(x(7)) 0;-sin(x(7)) cos(x(7)) 0;0 0 1];
+                D=D([velocityRows(k,:),rateValid(k)],:);
                 [measurement,anchor,trace]=observerInternal.annealQuery( ...
                     measurement,native,heat,anchor,poseJacobian*T*response,poseJacobian*T, ...
-                    observation(1:3),[G.valid(k),angularValid(k)]);
+                    observation(1:3),[G.valid(k),angularValid(k)],D);
                 mapPose=measurement.linearizationPose;
                 overlapDiagnostics.annealing{k}=trace;
             end

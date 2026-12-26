@@ -48,13 +48,15 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) observerGeometryTest <
         end
         function supportLimitsRemainFinite(tc)
             c=struct('weight',[.4;.6],'selfSupport',[99;0],'supportHessianBound',[20;20], ...
-                'mapMass',1,'scanMass',1,'scoreHessianBound',20);
+                'scanMass',1);
             [loss,m]=calibratedMapLoss(c,1,0);
             tc.verifyEqual(m{1}(1),.26334038989724,AbsTol=1e-12);
             tc.verifyEqual(m{1}(2),(sqrt(11)-1)^2,AbsTol=1e-12);
             tc.verifyLessThan(loss,50/(1+.4*99));
-            ideal=.4*100*log(100)/(1+.4*99);
-            tc.verifyEqual(calibratedMapLoss([c,c],1,0),loss+400/ideal,AbsTol=1e-12);
+            duplicate=c;duplicate.scanMass=3;
+            tc.verifyEqual(calibratedMapLoss([c,duplicate],1,0),loss,AbsTol=1e-12);
+            duplicate.supportHessianBound=zeros(2,1);
+            tc.verifyEqual(calibratedMapLoss([c,duplicate],1,0),loss/4,AbsTol=1e-12);
         end
         function fixedPointRemainsAmbiguous(tc)
             t=(0:.25:1).';p=[t,zeros(5,1)];

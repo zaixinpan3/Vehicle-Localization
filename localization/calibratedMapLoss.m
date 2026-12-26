@@ -1,8 +1,7 @@
 function [loss,componentLoss]=calibratedMapLoss(classes,radius,fieldSecondMoment,excess)
 % Uniform curvature loss for a prepared scan and a proposed pose radius.
-% Each class supplies mapMass and scanMass before normalization, column
-% vectors weight, selfSupport, supportHessianBound, and a scalar upper
-% bound scoreHessianBound for the ideal class score Hessian norm.
+% Each class supplies its scanMass before normalization, normalized weight,
+% selfSupport and supportHessianBound in its fixed density unit.
 % fieldSecondMoment bounds the aligned weighted sum of L2_c^2/Z_c.
 % Take a supremum across admissible preparations
 % before setting mapCurvatureLoss. The function never infers field bounds.
@@ -15,7 +14,7 @@ function [loss,componentLoss]=calibratedMapLoss(classes,radius,fieldSecondMoment
     componentLoss=cell(size(classes));
     if isempty(classes),loss=0;return;end
     count=numel(classes);
-    mass=zeros(count,2);L=zeros(count,1);ideal=zeros(count,1);residual=zeros(count,1);
+    mass=zeros(count,1);residual=zeros(count,1);
     for k=1:numel(classes)
         w=classes(k).weight;S=classes(k).selfSupport;H=classes(k).supportHessianBound;
         validateattributes(w,{'double'},{'column','real','finite','nonnegative','nonempty'});
@@ -28,18 +27,10 @@ function [loss,componentLoss]=calibratedMapLoss(classes,radius,fieldSecondMoment
         m=max((e./(sqrt(A+e)+sqrt(A))).^2,x.*(e-x)./(1+(S-x)));
         componentLoss{k}=m;
         Z=1+w.'*S;
-        ideal(k)=w.'*(A.*log1p(S))/Z;
         residual(k)=w.'*m/Z;
-        mass(k,:)=[classes(k).mapMass,classes(k).scanMass];
-        L(k)=classes(k).scoreHessianBound;
+        mass(k)=classes(k).scanMass;
     end
     validateattributes(mass,{'double'},{'real','finite','positive'});
-    validateattributes(L,{'double'},{'real','finite','nonnegative'});
-    validateattributes(ideal,{'double'},{'positive','finite'});
-    slope=observerInternal.sharedClassSupport(mass)./ideal;
-    weights=slope/sum(slope);
-    % Each other factor can decrease the gradient coefficient quadratically.
-    other=(ones(count)-eye(count))*(slope.*L);
-    crossLoss=(weights.*L).'*other;
-    loss=max(0,(fieldSecondMoment/3+crossLoss)*radius^2+2*(weights.'*residual)/radius^2-2*excess);
+    weights=mass/sum(mass);
+    loss=max(0,fieldSecondMoment*radius^2/3+2*(weights.'*residual)/radius^2-2*excess);
 end

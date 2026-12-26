@@ -7,7 +7,7 @@ function cfg=mncavFullObserverConfig(options)
         options.DesignOverride (1,1) struct=struct()
     end
     here=fileparts(mfilename('fullpath'));
-    cfg=struct('kind',"mncav-directional-log-annealed-implicit-v20",'maximumBodyYawRate',.4,'initialState',[]);
+    cfg=struct('kind',"mncav-pair-information-implicit-v21",'maximumBodyYawRate',.4,'initialState',[]);
     cfg.synchronization=struct('gnssMaximumBracket',.15,'motionMaximumBracket',.025);
     receiver=jsondecode(fileread(fullfile(here,'mncavGnssHeading.json')));
     cfg.gnss=struct('positionStdM',receiver.positionErrorScaleM,'headingErrorScaleRad',receiver.headingErrorScaleRad, ...

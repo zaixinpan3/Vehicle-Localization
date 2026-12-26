@@ -18,6 +18,30 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             tc.verifyGreaterThan(pole(1,1),9*curb(1,1));
             tc.verifyEqual(m.gram,curb+pole,AbsTol=1e-12);
         end
+        function directionalSharesRotateWithTheStreet(tc)
+            scan=directionalScene();
+            pose=[4,-3,1.1];
+            map=scan;map.components=place(scan.components,pose);
+            m=localizationSupport.evaluateOverlapGradient(map,scan,pose.');
+            tangent=[cos(pose(3));sin(pose(3));0];
+            normal=[-tangent(2);tangent(1);0];
+            curb=m.channels(1).coefficient*m.channels(1).gram;
+            along=(tangent.'*curb*tangent)/(tangent.'*m.gram*tangent);
+            across=(normal.'*curb*normal)/(normal.'*m.gram*normal);
+            tc.verifyGreaterThan(across,.95);
+            tc.verifyLessThan(along,.02);
+        end
+        function unsupportedClassCannotSupplyArtificialPrecision(tc)
+            scan=directionalScene();map=scan;
+            map.components.mean(1,:)=[0 20];
+            pole=scan;pole.components=selectComponents(scan.components,2);
+            pose=[.1;0;0];
+            joint=localizationSupport.evaluateOverlapGradient(map,scan,pose);
+            alone=localizationSupport.evaluateOverlapGradient(pole,pole,pose);
+            tc.verifyEqual(joint.gram,.15*alone.gram,AbsTol=1e-12);
+            tc.verifyEqual(joint.gradient,.15*alone.gradient,AbsTol=1e-12);
+            tc.verifyEqual(joint.channels(1).supportFraction,0);
+        end
         function singleClassPreservesCalibratedScoreAndGradient(tc)
             [map,scan]=centeredEllipse();
             pose=[.2;-.4;.12];
@@ -29,7 +53,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             tc.verifyEqual(m.gradient.'*d,(score(pose-h*d)-score(pose+h*d))/(2*h),AbsTol=1e-8);
             tc.verifyEqual(m.channels.coefficient,1);
         end
-        function directionalScoreDifferentiatesThroughEveryFactor(tc)
+        function directionalScoreDifferentiatesAtEveryScale(tc)
             [map,scan,truth]=scene();
             cfg=overlapGradientConfig();
             q=truth.'+[.14;-.15;.06];
@@ -40,7 +64,17 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             tc.verifyEqual((native(q+h*d).score-native(q-h*d).score)/(2*h),-m.gradient.'*d,AbsTol=1e-7);
             tc.verifyEqual((blurred(q+h*d).score-blurred(q-h*d).score)/(2*h),-wide.gradient.'*d,AbsTol=1e-7);
         end
-        function directionalGramMatchesIdealCurvature(tc)
+        function pairPrecisionBoundsFiniteTranslationLoss(tc)
+            [map,scan,truth]=scene();
+            q=truth(:)+[.2;-.12;.07];
+            [p,native]=localizationSupport.evaluateOverlapGradient(map,scan,q);
+            delta=[.04 .08 0;-.5 .2 0;4 -6 0].';
+            predicted=-p.gradient.'*delta-.5*sum(delta.*(p.gram*delta),1);
+            actual=[native(q+delta(:,1)).score,native(q+delta(:,2)).score, ...
+                native(q+delta(:,3)).score]-p.score;
+            tc.verifyGreaterThanOrEqual(actual-predicted,-1e-12);
+        end
+        function alignedCurvatureMatchesTheScoreHessian(tc)
             [map,scan,truth]=scene();
             cfg=overlapGradientConfig();cfg.alignedGeometry=true;
             q=truth.';
@@ -48,8 +82,9 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             d=[.4;-.7;.2];h=1e-6;
 
             tc.verifyEqual(m.gradient,zeros(3,1),AbsTol=1e-10);
-            tc.verifyEqual(m.gram,m.alignedCurvature,AbsTol=1e-9);
-            tc.verifyEqual((native(q+h*d).gradient-native(q-h*d).gradient)/(2*h),m.gram*d,AbsTol=2e-7);
+            tc.verifyGreaterThanOrEqual(min(eig(m.alignedCurvature-m.fieldGram)),-1e-10);
+            tc.verifyGreaterThanOrEqual(min(eig(m.gram)),-1e-10);
+            tc.verifyEqual((native(q+h*d).gradient-native(q-h*d).gradient)/(2*h),m.alignedCurvature*d,AbsTol=2e-7);
         end
         function isolatedPoleCannotOverruleDenseCurb(tc)
             scan=directionalScene();map=scan;
@@ -61,16 +96,18 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             tc.verifyGreaterThan(local.score,falsePeak.score);
             tc.verifyTrue(local.available);
             tc.verifyTrue(all(isfinite([local.gradient;local.gram(:)])));
-            tc.verifyEqual(falsePeak.channels(2).coefficient,0);
+            tc.verifyEqual(falsePeak.channels(1).gram,zeros(3));
+            tc.verifyEqual(local.channels(2).coefficient,falsePeak.channels(2).coefficient);
             tc.verifyEqual(falsePeak.gradient,zeros(3,1));
-            tc.verifyFalse(falsePeak.available);
+            tc.verifyTrue(falsePeak.available);
+            tc.verifyGreaterThan(falsePeak.gram(1,1),0);
         end
         function vanishingSupportProducesNoSingularDivision(tc)
             cloud=directionalScene();
             cloud.components.mixtureWeight=[.5;.5];
             cfg=overlapGradientConfig();
             [~,evaluate]=localizationSupport.evaluateOverlapGradient(cloud,cloud,zeros(3,1),cfg);
-            weak=evaluate([0;4;0]);lost=evaluate([0;100;0]);
+            weak=evaluate([0;5;0]);lost=evaluate([0;100;0]);
 
             tc.verifyGreaterThan(weak.score,0);
             tc.verifyLessThan(weak.score,1e-50);
@@ -101,7 +138,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             packet=localizationSupport.evaluateOverlapGradient(map,scan,zeros(3,1),cfg);
             covariance=map.components.covariance+scan.components.covariance;
             overlap=1/(2*pi*sqrt(det(covariance)));
-            background=1/(pi*cfg.localMapRadius^2);
+            background=sqrt(overlap/(pi*cfg.localMapRadius^2));
             precision=(overlap/(overlap+background))*(covariance\eye(2));
             testCase.verifyEqual(packet.gram,blkdiag(precision,(9/16)*overlap/(overlap+background)),AbsTol=1e-12);
         end
@@ -112,25 +149,21 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             names=unique(source.components.semanticName);
             testCase.verifyEqual([result.channels.name],names.');
             gradients=zeros(3,numel(names));metrics=zeros(3,3,numel(names));
-            scores=zeros(size(names));ideal=scores;mass=scores;
+            scores=zeros(size(names));mass=scores;
             for c=1:numel(names)
                 indices=find(source.components.semanticName==names(c));
                 fixed=map;moving=source;
                 fixed.components=selectComponents(map.components,indices);
                 moving.components=selectComponents(source.components,indices);
                 one=localizationSupport.evaluateOverlapGradient(fixed,moving,pose,cfg);
-                ideal(c)=localizationSupport.evaluateOverlapGradient(fixed,moving,truth(:),cfg).score;
                 mass(c)=sum(moving.components.mixtureWeight);
                 scores(c)=one.similarity;gradients(:,c)=one.gradient;metrics(:,:,c)=one.gram;
                 testCase.verifyEqual(result.channels(c).supportFraction,scores(c),AbsTol=1e-12);
                 testCase.verifyEqual(result.channels(c).gradient,one.gradient,AbsTol=1e-10);
                 testCase.verifyEqual(result.channels(c).gram,one.gram,AbsTol=1e-10);
             end
-            relative=mass/max(mass);
-            slope=relative./ideal;
-            factors=1-relative+slope.*[result.channels.score].';
-            coeff=(slope/sum(slope)).*(prod(factors)./factors);
-            testCase.verifyEqual(result.score,prod(factors)/sum(slope),AbsTol=1e-12);
+            coeff=mass/sum(mass);
+            testCase.verifyEqual(result.score,[result.channels.score]*coeff,AbsTol=1e-12);
             testCase.verifyEqual([result.channels.coefficient].',coeff,AbsTol=1e-12);
             testCase.verifyEqual(result.similarity,scores.'*coeff,AbsTol=1e-12);
             testCase.verifyEqual(result.gradient,gradients*coeff,AbsTol=1e-10);
@@ -143,11 +176,12 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             R=[cos(angle),-sin(angle);sin(angle),cos(angle)];
             scatter=diag([4,1])+R*diag([4,1])*R.';
             density=1/(2*pi*sqrt(det(scatter)));
-            support=density/(density+1/(pi*cfg.localMapRadius^2));
+            rho=sqrt((1/(8*pi))/(pi*cfg.localMapRadius^2));
+            support=density/(density+rho);
             gamma=9/16;shapeYaw=gamma*sin(angle)*cos(angle)/(1+gamma*sin(angle)^2);
             testCase.verifyEqual(m.gradient,[0;0;support*shapeYaw],AbsTol=1e-14);
-            self=1/(8*pi);
-            yawGram=gamma*self/(self+1/(pi*cfg.localMapRadius^2))+m.gradient(3)^2;
+            J=[0 -1;1 0];rotated=R*diag([4,1])*R.';
+            yawGram=.5*support*trace((scatter\(J*rotated-rotated*J))^2);
             testCase.verifyEqual(m.gram(:,3),[0;0;yawGram],AbsTol=1e-14);
         end
         function asymmetricMixtureHasZeroIdealGradientAndExactScoreGap(testCase)
@@ -160,11 +194,12 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             truth=[3,-2,.37];
             scan.components=c;map.components=place(c,truth);
             cfg=overlapGradientConfig();
-            rho=1/(pi*cfg.localMapRadius^2);
             [aligned,frozen]=localizationSupport.evaluateOverlapGradient(map,scan,truth(:),cfg);
             testCase.verifyEqual(aligned.gradient,zeros(3,1),AbsTol=2e-13);
             w=c.mixtureWeight;
-            self=pairOverlaps(c,c,eye(2),[0;0])*w/rho;
+            self=pairOverlaps(c,c,eye(2),[0;0])*w;
+            rho=sqrt((w.'*self)/(pi*cfg.localMapRadius^2));
+            self=self/rho;
             Z=1+w.'*self;alpha=w.*(1+self)/Z;
             q=[.24;-.13;.08];pose=truth(:)+q;
             shifted=frozen(pose);
@@ -241,13 +276,17 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             far=localizationSupport.evaluateOverlapGradient(map,one,pose);
             testCase.verifyGreaterThan(near.similarity,.9);
             testCase.verifyLessThan(far.similarity,.01);
-            cfg=overlapGradientConfig();rho=1/(pi*cfg.localMapRadius^2);
-            alpha=c.mixtureWeight.*(rho+pairOverlaps(c,c,eye(2),[0;0])*c.mixtureWeight);
+            cfg=overlapGradientConfig();
+            self=pairOverlaps(c,c,eye(2),[0;0])*c.mixtureWeight;
+            rho=sqrt((c.mixtureWeight.'*self)/(pi*cfg.localMapRadius^2));
+            alpha=c.mixtureWeight.*(rho+self);
             alpha=alpha/sum(alpha);
             testCase.verifyGreaterThanOrEqual(min(eig(joint.gram)),-1e-12);
-            for field=["score","gradient","similarity"]
-                testCase.verifyEqual(joint.(field),alpha(1)*near.(field)+alpha(2)*far.(field),AbsTol=1e-12);
-            end
+            density=pairOverlaps(map.components,c,eye(2),[0;0]);
+            support=density./(rho+density);
+            testCase.verifyEqual(joint.score,log1p(density/rho)*alpha,AbsTol=1e-12);
+            testCase.verifyEqual(joint.similarity,support*alpha,AbsTol=1e-12);
+            testCase.verifyEqual(joint.gradient(1),support*(alpha.*c.mean(:,1))/8,AbsTol=1e-12);
         end
         function missingOverlapIsUnavailableWithoutCorrection(testCase)
             [map,source,truth]=scene();
@@ -364,12 +403,13 @@ function [map,scan]=centeredEllipse()
     c.mean=[0,0];c.mixtureWeight=1;c.covariance=diag([4,1]);scan.components=c;map=scan;
 end
 
-function [score,support]=pairScore(map,scan,pose,rho)
+function [score,support]=pairScore(map,scan,pose,background)
     rotation=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
     pairs=pairOverlaps(map,scan,rotation,pose(1:2));
     a=map.mixtureWeight/sum(map.mixtureWeight);
     beta=scan.mixtureWeight/sum(scan.mixtureWeight);
     self=pairOverlaps(scan,scan,eye(2),[0;0])*beta;
+    rho=sqrt(background*(beta.'*self));
     beta=beta.*(rho+self);beta=beta/sum(beta);
     density=a.'*pairs;
     score=log1p(density/rho)*beta;

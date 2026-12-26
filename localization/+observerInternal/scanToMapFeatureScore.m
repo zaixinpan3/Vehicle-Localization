@@ -1,13 +1,13 @@
 function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radius,geometry,query)
-% Evaluate the calibrated score with a fixed crop and a moving query.
-% The optional evaluator reuses the fixed class support and intrinsic weights.
+% Freeze the crop, scan calibration and class masses across pose queries.
+% Densities use inverse square metres. The cost interface negates the ascent.
     if nargin<5,geometry=false;end
     if nargin<6,query=origin;end
     base=struct('linearizationPose',origin,'gradient',zeros(3,1),'gram',zeros(3), ...
         'score',0,'similarity',0,'available',false,'minimumGramEigenvalue',NaN, ...
         'mapComponents',0,'sourceComponents',0,'sharedClasses',strings(1,0), ...
-        'channels',struct('name',{},'score',{},'supportFraction',{},'gradient',{},'gram',{}));
-    rho=1/(pi*radius^2);
+        'channels',struct('name',{},'score',{},'supportFraction',{},'gradient',{},'gram',{},'coefficient',{}));
+    background=1/(pi*radius^2);
     names=strings(1,0);
     if ~isempty(fixed)
         names=intersect(fixed.semanticName(fixed.mixtureWeight>0),moving.semanticName(moving.mixtureWeight>0));
@@ -17,26 +17,15 @@ function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radiu
     end
     count=numel(names);
     maps=cell(count,1);scans=cell(count,1);
-    shares=zeros(count,2);bounds=ones(count,1);
-    ideal=zeros(count,1);field=zeros(3,3,count);curvature=field;
+    mass=zeros(count,1);
+    field=zeros(3,3,count);curvature=field;
     for k=1:count
-        [maps{k},shares(k,1)]=classComponents(fixed,names(k));
-        [scan,shares(k,2)]=classComponents(moving,names(k));
-        [alpha,field(:,:,k),curvature(:,:,k),ideal(k),energy]=scanGeometry(scan,rho);
-        if count>1
-            % A single class cancels its bound in the normalized product.
-            bounds(k)=ideal(k)+(fieldEnergy(maps{k})-energy)/(2*(rho+energy));
-        end
-        scan.weight=alpha;
-        scans{k}=scan;
+        maps{k}=classComponents(fixed,names(k));
+        [scan,mass(k)]=classComponents(moving,names(k));
+        [scans{k},field(:,:,k),curvature(:,:,k)]=calibrateScan(scan,background,geometry);
     end
     if count>0
-        relative=observerInternal.sharedClassSupport(shares);
-        slope=relative./bounds;
-        normalizer=sum(slope);
-        % The ideal-map diagnostic uses the same mass ratios and B_c=J_c^0.
-        idealWeights=relative./ideal;
-        idealWeights=idealWeights/sum(idealWeights);
+        share=mass/sum(mass);
     end
     evaluateFrozen=@atPose;
     packet=atPose(query);
@@ -45,34 +34,25 @@ function [packet,evaluateFrozen]=scanToMapFeatureScore(fixed,moving,origin,radiu
         pose=reshape(pose,3,1);
         result=base;result.linearizationPose=pose;
         R=[cos(pose(3)),-sin(pose(3));sin(pose(3)),cos(pose(3))];
-        U=blkdiag(R,1);
         if geometry
+            U=blkdiag(R,1);
             result.fieldGram=zeros(3);result.alignedCurvature=zeros(3);
         end
         if count==0,return;end
-        scores=zeros(count,1);
+        shift=pose(1:2)-origin(1:2);
         for i=1:count
-            [scores(i),ascent,precision,support]=directionalEvidence( ...
-                maps{i},scans{i},R,pose(1:2)-origin(1:2),rho);
-            G=U*field(:,:,i)*U.';
-            precision=G+precision;
-            result.channels(i)=struct('name',names(i),'score',scores(i),'supportFraction',support, ...
-                'gradient',-ascent,'gram',precision);
+            [score,ascent,precision,support]=directionalEvidence(maps{i},scans{i},R,shift);
+            weight=share(i);
+            result.channels(i)=struct('name',names(i),'score',score,'supportFraction',support, ...
+                'gradient',-ascent,'gram',precision,'coefficient',weight);
+            result.score=result.score+weight*score;
+            result.gradient=result.gradient-weight*ascent;
+            result.gram=result.gram+weight*precision;
+            result.similarity=result.similarity+weight*support;
             if geometry
-                result.fieldGram=result.fieldGram+idealWeights(i)*G;
-                result.alignedCurvature=result.alignedCurvature+idealWeights(i)*U*curvature(:,:,i)*U.';
+                result.fieldGram=result.fieldGram+weight*(U*field(:,:,i)*U.');
+                result.alignedCurvature=result.alignedCurvature+weight*(U*curvature(:,:,i)*U.');
             end
-        end
-        factors=1-relative+slope.*scores;
-        result.score=prod(factors)/normalizer;
-        % The empty product is one. No division by a zero class score.
-        for i=1:count
-            channel=result.channels(i);
-            coeff=slope(i)/normalizer*prod(factors((1:count)~=i));
-            result.channels(i).coefficient=coeff;
-            result.gradient=result.gradient+coeff*channel.gradient;
-            result.gram=result.gram+coeff*channel.gram;
-            result.similarity=result.similarity+coeff*channel.supportFraction;
         end
         result.gram=(result.gram+result.gram.')/2;
         result.available=result.similarity>0;
@@ -88,31 +68,23 @@ function [c,mass]=classComponents(cloud,name)
     use=cloud.semanticName==name & cloud.mixtureWeight>0;
     w=cloud.mixtureWeight(use);
     mass=sum(w);
-    c=struct('mu',cloud.mean(use,:),'cov',cloud.covariance(:,:,use),'weight',w/mass);
+    c=struct('mu',cloud.mean(use,:),'cov',cloud.covariance(:,:,use),'weight',w(:)/mass);
 end
 
-function energy=fieldEnergy(c)
-    count=numel(c.weight);values=zeros(count,1);
-    blockSize=max(1,floor(250000/count));
-    for first=1:blockSize:count
-        j=first:min(first+blockSize-1,count);
-        density=gaussianPairs(c,c.mu(j,:),c.cov(:,:,j));
-        values(j)=sum(density,1).';
-    end
-    energy=c.weight.'*values;
-end
-
-function [alpha,field,curvature,ideal,energy]=scanGeometry(scan,rho)
-    % For each self pair differentiate log K with respect to the second
-    % component. Its mean and covariance both rotate. The negative Hessian
-    % of the summed linear overlap is the field Gram at alignment.
+function [scan,field,curvature]=calibrateScan(scan,background,geometry)
+    % Self-overlap and its optional pose derivatives share the same pairs.
     n=numel(scan.weight);
-    selfDensity=zeros(n,1);
-    field=zeros(3);support=zeros(3);
+    selfDensity=zeros(n,1);field=zeros(3);curvature=zeros(3);
+    if geometry,grad=zeros(3,n);end
     chunk=max(1,floor(100000/n));
     for first=1:chunk:n
         j=first:min(n,first+chunk-1);
         mu=scan.mu(j,:);S=scan.cov(:,:,j);
+        if ~geometry
+            selfDensity(j)=sum(gaussianPairs(scan,mu,S),1).';
+            continue
+        end
+        % The ideal field Gram is the negative autocorrelation Hessian.
         [density,x,y,a,b,d,detS]=gaussianPairs(scan,mu,S);
         xx=d./detS;xy=-b./detS;yy=a./detS;
         % S'=[u,v;v,-u] and S''=[-2v,2u;2u,2v].
@@ -131,13 +103,18 @@ function [alpha,field,curvature,ideal,energy]=scanGeometry(scan,rho)
         field=field+[sum(w.*(xx-x.^2),'all'),sum(w.*(xy-x.*y),'all'),sum(w.*(px-x.*yaw),'all'); ...
             0,sum(w.*(yy-y.^2),'all'),sum(w.*(py-y.*yaw),'all'); ...
             0,0,-sum(w.*(yawSecond+yaw.^2),'all')];
-        grad=[sum(density.*x,1);sum(density.*y,1);sum(density.*yaw,1)];
-        support=support+(grad.*(scan.weight(j)./(rho+selfDensity(j))).')*grad.';
+        grad(:,j)=[sum(density.*x,1);sum(density.*y,1);sum(density.*yaw,1)];
     end
-    energy=scan.weight.'*selfDensity;
+    w=scan.weight;
+    energy=w.'*selfDensity;
+    % This density maximizes the contrast of d/(rho+d) between a uniform
+    % crop and the expected overlap of this scan with itself.
+    rho=sqrt(background*energy);
     Z=rho+energy;
-    alpha=scan.weight.*(rho+selfDensity)/Z;
-    ideal=log1p(selfDensity/rho).'*alpha;
+    scan.rho=rho;
+    scan.weight=w.*(rho+selfDensity)/Z;
+    if ~geometry,return;end
+    support=(grad.*(w./(rho+selfDensity)).')*grad.';
     field=(field+triu(field,1).')/Z;
     [V,D]=eig(field,'vector');
     assert(min(D)>=-1e-9*max(1,max(D)),'VehicleLocalization:InvalidFieldGram', ...
@@ -146,7 +123,8 @@ function [alpha,field,curvature,ideal,energy]=scanGeometry(scan,rho)
     curvature=field+(support+support.')/(2*Z);
 end
 
-function [score,g,H,mass]=directionalEvidence(reference,query,R,translation,rho)
+function [score,g,H,mass]=directionalEvidence(reference,query,R,translation)
+    rho=query.rho;
     rotatedCenter=query.mu*R.';
     lever=[-rotatedCenter(:,2),rotatedCenter(:,1)];
     center=rotatedCenter+translation.';
@@ -162,7 +140,7 @@ function [score,g,H,mass]=directionalEvidence(reference,query,R,translation,rho)
         j=start:min(start+blockSize-1,size(query.mu,1));
         [pairDensity,qx,qy,a,b,d,detS]=gaussianPairs(reference,center(j,:),rotated(:,:,j));
         mapSupport=sum(pairDensity,1);
-        weight=pairDensity./(rho+mapSupport);
+        weight=pairDensity.*(query.weight(j).'./(rho+mapSupport));
         score=score+log1p(mapSupport/rho)*query.weight(j);
         lx=lever(j,1).';ly=lever(j,2).';
         da=-2*xy(j);db=xx(j)-yy(j);dd=2*xy(j);
@@ -170,11 +148,18 @@ function [score,g,H,mass]=directionalEvidence(reference,query,R,translation,rho)
         shapeDerivative=da.*qx.^2+2*db.*qx.*qy+dd.*qy.^2;
         logDetDerivative=(d.*da-2*b.*db+a.*dd)./detS;
         yawDerivative=qx.*lx+qy.*ly+.5*shapeDerivative-.5*logDetDerivative;
-        % The second moment includes the derivative of the rotating shape.
-        h=[sum(weight.*qx,1);sum(weight.*qy,1);sum(weight.*yawDerivative,1)];
-        g=g+h*query.weight(j);
-        H=H+(h.*query.weight(j).')*h.';
-        mass=mass+(mapSupport./(rho+mapSupport))*query.weight(j);
+        g=g+[sum(weight.*qx,'all');sum(weight.*qy,'all');sum(weight.*yawDerivative,'all')];
+        mass=mass+sum(weight,'all');
+
+        % Pull each Gaussian pair's information back to pose with the same
+        % weight as its score derivative. Rotation also changes the shape.
+        scale=weight./detS;
+        pxx=sum(scale.*d,1);pxy=-sum(scale.*b,1);pyy=sum(scale.*a,1);
+        pxh=pxx.*lx+pxy.*ly;pyh=pxy.*lx+pyy.*ly;
+        shape=sum(.5*weight.*logDetDerivative.^2+scale.*(da.^2+db.^2),'all');
+        H=H+[sum(pxx),sum(pxy),sum(pxh); ...
+            sum(pxy),sum(pyy),sum(pyh); ...
+            sum(pxh),sum(pyh),sum(pxh.*lx+pyh.*ly)+shape];
     end
 end
 

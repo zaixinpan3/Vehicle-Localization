@@ -1,10 +1,11 @@
-function report=runMncavFullObserverExperiment(outputFolder,options)
+function [report,trial]=runMncavFullObserverExperiment(outputFolder,options)
 % runMncavFullObserverExperiment Replay the recorded BESTPOS, HEADING2, motion and LiDAR measurements.
 % Coarse source horizons are built from raw scans and measured wheel/gyro/lateral
 % motion. No registration replay, optimized pose or registration acceptance is
 % required. Historical motion caches without lateral validity are rejected.
 % BESTPOS is INS aided; scoring uses the corrected same-drive receiver reference.
 % Initialize at the first synchronized scan with valid BESTPOS and HEADING2.
+% The optional second output returns the synchronized trial in memory.
 % Pass an output folder to export the replay and plots.
     arguments
         outputFolder (1,1) string=""
@@ -98,7 +99,7 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
         'lidarSource',"Measured-motion scan windows and scan-to-map feature gradients", ...
         'headingSource',rmfield(receiverHeading,{'time','heading','valid','headingStdRad'}),'inputMetadata',inputMetadata,'synchronization',synchronization, ...
         'evaluation',"corrected same-drive receiver reference on native LiDAR timestamps", ...
-        'lidarChannel',"overlapGradient",'overlapFormulation',"directional product of scan-calibrated Gaussian log scores", ...
+        'lidarChannel',"overlapGradient",'overlapFormulation',"scan-mass-weighted log support with Gaussian pair precision", ...
         'currentScanOnlyFrames',nnz(sourceCache.motionSegment(sourceIndex)==0), ...
         'velocityAidingFrames',nnz(lateral.velocityValid),'sourceMap',sourceCache.sourceMap,'sourcePreparationSeconds',sum(sourceCache.seconds), ...
         'gnssInformationAddedToLidar',false,'referencePositionInput',false,'zeroLidarProcessingDelay',true, ...
@@ -107,6 +108,9 @@ function report=runMncavFullObserverExperiment(outputFolder,options)
         'limitations',"Same-drive map and reference; INS-aided BESTPOS correlated with reference; offline motion reconstruction"), ...
         'design',estimate.observer,'metrics',metrics);
     disp(metrics(metrics.population=="full",:));
+    if nargout>1
+        trial=struct('data',data,'lateral',lateral,'config',cfg,'reference',reference);
+    end
     if outputFolder == ""
         return
     end
