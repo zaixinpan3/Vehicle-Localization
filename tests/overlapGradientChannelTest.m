@@ -17,6 +17,27 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             tc.verifyGreaterThan(curb(2,2),9*pole(2,2));
             tc.verifyGreaterThan(pole(1,1),9*curb(1,1));
             tc.verifyEqual(m.gram,curb+pole,AbsTol=1e-12);
+
+            % A tightly localized pole would dominate both axes by itself.
+            cloud.components.mixtureWeight=[.6;.4];
+            cloud.components.covariance=cat(3,diag([2,.02]),.002*eye(2));
+            raw=localizationSupport.evaluateOverlapGradient(cloud,cloud,[.03;-.02;0]);
+            pole=raw.channels(2);
+            curb=raw.channels(1);
+            tc.verifyGreaterThan(pole.coefficient*pole.gram(2,2),curb.coefficient*curb.gram(2,2));
+            mobility=diag([.4,.25,.01]);
+            m=observerInternal.profilePointOffsets(raw,mobility);
+            tc.verifyEqual(m.score,raw.score);
+            tc.verifyEqual(m.channels(1),curb);
+            tc.verifyGreaterThan(curb.coefficient*curb.gram(2,2),.95*m.gram(2,2));
+            tc.verifyGreaterThan(pole.coefficient*m.channels(2).gram(1,1),.99*m.gram(1,1));
+            variance=mobility(2,2)*curb.coefficient*curb.supportFraction* ...
+                (curb.gram(2,2)/curb.gram(1,1)-1);
+            factor=1/(1+variance*pole.gram(2,2));
+            tc.verifyEqual(m.channels(2).gradient(1:2),[1;factor].*pole.gradient(1:2),AbsTol=1e-12);
+            tc.verifyEqual(m.channels(2).gram(2,:),factor*pole.gram(2,:),AbsTol=1e-12);
+            tc.verifyGreaterThanOrEqual(min(eig(m.channels(2).gram)),-1e-12);
+            tc.verifyEqual(observerInternal.profilePointOffsets(raw,zeros(3)),raw);
         end
         function directionalSharesRotateWithTheStreet(tc)
             scan=directionalScene();
@@ -30,6 +51,12 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             across=(normal.'*curb*normal)/(normal.'*m.gram*normal);
             tc.verifyGreaterThan(across,.95);
             tc.verifyLessThan(along,.02);
+            U=[tangent normal [0;0;1]];
+            mobility=diag([.6,.2,.1]);
+            local=localizationSupport.evaluateOverlapGradient(scan,scan,zeros(3,1));
+            local=observerInternal.profilePointOffsets(local,mobility);
+            rotated=observerInternal.profilePointOffsets(m,U*mobility*U.');
+            tc.verifyEqual(rotated.gram,U*local.gram*U.',AbsTol=1e-10);
         end
         function unsupportedClassCannotSupplyArtificialPrecision(tc)
             scan=directionalScene();map=scan;
@@ -41,6 +68,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             tc.verifyEqual(joint.gram,.15*alone.gram,AbsTol=1e-12);
             tc.verifyEqual(joint.gradient,.15*alone.gradient,AbsTol=1e-12);
             tc.verifyEqual(joint.channels(1).supportFraction,0);
+            tc.verifyEqual(observerInternal.profilePointOffsets(joint,eye(3)),joint);
         end
         function singleClassPreservesCalibratedScoreAndGradient(tc)
             [map,scan]=centeredEllipse();
@@ -52,6 +80,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) overlapGradientChannel
             d=[.2;-.3;.1];h=1e-6;
             tc.verifyEqual(m.gradient.'*d,(score(pose-h*d)-score(pose+h*d))/(2*h),AbsTol=1e-8);
             tc.verifyEqual(m.channels.coefficient,1);
+            tc.verifyEqual(observerInternal.profilePointOffsets(m,eye(3)),m);
         end
         function directionalScoreDifferentiatesAtEveryScale(tc)
             [map,scan,truth]=scene();

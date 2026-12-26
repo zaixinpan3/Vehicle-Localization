@@ -532,8 +532,8 @@ classdef localizationSupport
         end
 
         function [correction,audit,scaledLoss] = computeLidarMatchedCorrection(measurement,pose,poseJacobian,design,options)
-        % Implicit LiDAR correction at one fixed score linearization.
-        % Inject the pose ascent directly through L. The local PSD matrix
+        % Implicit LiDAR correction for one fixed local quadratic.
+        % Inject the local ascent directly through L. The local PSD matrix
         % determines the affine implicit step and its numerical diagnostics.
             arguments
                 measurement (1,1) struct
@@ -555,7 +555,7 @@ classdef localizationSupport
                 'VehicleLocalization:InvalidLidarMetric','Require SPD P, nonsingular fixed T and a 3-by-n pose Jacobian.');
             validateattributes(theta,{'numeric'},{'real','finite','positive','scalar'});
             assert(isfield(measurement,'gradient'),'VehicleLocalization:InvalidLidarMeasurement', ...
-                'Supply the score cost gradient evaluated at the query pose.');
+                'Supply the local cost gradient at the query pose.');
             assert(~any(isfield(measurement,{'pose','residual','jacobian','weights','information','pairPrecision','gramDenominator'})), ...
                 'VehicleLocalization:AmbiguousLidarMeasurement','Supply only the gradient and its effective Gram at the query pose.');
             assert(isfield(measurement,'linearizationPose') && isequal(measurement.linearizationPose(:),pose), ...

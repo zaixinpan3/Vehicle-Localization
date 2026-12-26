@@ -24,6 +24,10 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,p
         end
     end
 
+    % Each endpoint uses its own line geometry. The local endpoint also
+    % determines the precision used to measure the cost of a displacement.
+    packet=observerInternal.profilePointOffsets(packet,mobility);
+    peak=observerInternal.profilePointOffsets(peak,mobility);
     % The inverse Hessian of the local joint model gives the least work
     % needed for a prescribed displacement in the measured directions.
     compliance=mobility/(eye(3)+packet.gram*mobility);
@@ -37,6 +41,7 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,p
     for j=1:size(candidates,2)
         proposal=native(candidates(:,j));
         if ~proposal.available,continue;end
+        proposal=observerInternal.profilePointOffsets(proposal,mobility);
         last=native(endpoint(proposal));
         delta=last.linearizationPose-first.linearizationPose;
         price=.5*norm(work*delta)^2;

@@ -33,12 +33,13 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % LiDAR remains available without velocity aiding, including at standstill.
 % Scan mass fractions weight the calibrated class scores at every scale.
 % Each Gaussian pair contributes its supported directional precision.
-% diagnostics.lidarMatched{k}.poseAscent is the positive score gradient.
+% diagnostics.lidarMatched{k}.poseAscent and diagnostics.poseGram contain
+% the local ascent and precision after eliminating point offsets along
+% supported curb and facade normals. The class diagnostics use this same model.
 % Each scan uses a single coarse-to-fine Gaussian continuation. All scales
-% share one prediction and one crop. Only the native score updates the state.
+% share one prediction and one crop. The native score ranks the endpoints.
 % InformationWindow > 0 (s) reports transported pose information and actual
 % motion coverage on trailing windows. This diagnostic does not change the observer.
-% diagnostics.poseGram is the sampled LiDAR metric at the final query.
 % Selection compares native endpoint scores less the minimum extra cost
 % in directions with measured body velocity or yaw rate. No available
 % GNSS residual may grow relative to the local endpoint.

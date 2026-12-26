@@ -84,16 +84,30 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest 
             tc.verifyEqual(native(r.pose(2,:).').score,trace.refinedEndpointScore,AbsTol=1e-10);
             tc.verifyGreaterThan(trace.refinedEndpointScore,trace.initialEndpointScore);
             m=native(trace.query);
-            tc.verifyEqual(d.gradient(2,:).',m.gradient,AbsTol=1e-10);
-            tc.verifyEqual(r.diagnostics.poseGram(:,:,2),m.gram,AbsTol=1e-10);
-            % Independent physical joint equation with only the angular drift.
+            % Solve the physical equations with the offsets still present.
             theta=cfg.invariantObserver.theta;
             T=diag(theta.^[1,2,3,1,2,3,1,2]);C=eye(8);C=C([1 4 7],:);
             L=T*(cfg.invariantDesign.P\C.');
             A=zeros(8);A(7,8)=1;
-            u=-m.gradient+m.gram*(trace.query-start);
-            expected=(eye(8)+.1*(L*m.gram*C-A))\(.1*L*u);
-            tc.verifyEqual(r.internalState(2,:).'-cfg.initialState,expected,AbsTol=1e-9);
+            M=.1*C*((eye(8)-.1*A)\L);
+            U=zeros(3,2);
+            for j=1:2
+                c=m.channels(j);
+                [V,e]=eig(c.gram(1:2,1:2),'vector');
+                [strong,k]=max(e);n=V(:,k);
+                U(1:2,j)=n*sqrt(c.coefficient*c.supportFraction* ...
+                    (strong/min(e)-1)*(n.'*M(1:2,1:2)*n));
+            end
+            pole=m.channels(3);
+            F=pole.gram;shift=trace.query-start;
+            system=[eye(8)+.1*(L*m.gram*C-A),.1*pole.coefficient*L*F*U; ...
+                U.'*F*C,eye(2)+U.'*F*U];
+            rhs=[.1*L*(m.gram*shift-m.gradient);U.'*(F*shift-pole.gradient)];
+            expected=system\rhs;
+            tc.verifyEqual(r.internalState(2,:).'-cfg.initialState,expected(1:8),AbsTol=1e-9);
+            effective=observerInternal.profilePointOffsets(m,M);
+            tc.verifyEqual(d.gradient(2,:).',effective.gradient,AbsTol=1e-10);
+            tc.verifyEqual(r.diagnostics.poseGram(:,:,2),effective.gram,AbsTol=1e-10);
         end
         function eitherPoseChannelCanRejectAWrongPeak(tc,poseChannel)
             [map,scan,peak]=scene();
