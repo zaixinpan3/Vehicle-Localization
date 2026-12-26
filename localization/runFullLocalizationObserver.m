@@ -40,9 +40,10 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % share one prediction and one crop. The native score ranks the endpoints.
 % InformationWindow > 0 (s) reports transported pose information and actual
 % motion coverage on trailing windows. This diagnostic does not change the observer.
-% Selection compares native endpoint scores less the minimum extra cost
-% in directions with measured body velocity or yaw rate. No available
-% GNSS residual may grow relative to the local endpoint.
+% Rank every supported proposal at its implicit endpoint. The joint GNSS
+% residual in the onboard metric may not grow relative to the local endpoint.
+% The switch cost retains onboard work along measured motion axes and
+% the local map penalty on pose coordinates left unchecked by GNSS.
 % diagnostics.lidarOverlap.annealing records scales, initialEndpoint,
 % native endpoint scores, motionWork and the selected query.
 % seedIndex 0 retains the onboard query. Indices 1 and 2 indicate the

@@ -16,36 +16,35 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,p
     indices=[indices;2+(1:size(heat.axisPoses,2)).'];
     angle=q(3,:)-origin(3);
     q(3,:)=origin(3)+atan2(sin(angle),cos(angle));
-    peak=native(q(:,1));source=indices(1);
-    for j=2:size(q,2)
-        p=native(q(:,j));
-        if p.score>peak.score
-            peak=p;source=indices(j);
-        end
-    end
 
-    % Each endpoint uses its own line geometry. The local endpoint also
-    % determines the precision used to measure the cost of a displacement.
     packet=observerInternal.profilePointOffsets(packet,mobility);
-    peak=observerInternal.profilePointOffsets(peak,mobility);
-    % The inverse Hessian of the local joint model gives the least work
-    % needed for a prescribed displacement in the measured directions.
-    compliance=mobility/(eye(3)+packet.gram*mobility);
-    projected=D*compliance*D.';
-    work=chol((projected+projected.')/2,'lower')\D;
+    checked=logical(available([1 1 2]));
+    I=eye(3);
+    poseWork=workFactor(mobility,I(checked,:));
+    motionWork=workFactor(localCompliance(packet.gram,mobility,checked),D);
     first=native(endpoint(packet));
     limit=residual(first.linearizationPose);
     best=first.score;cost=0;selected=0;
-    candidates=[origin-C*prior,endpoint(peak)];
-    labels=[5,source];
+    % The propagated pose is already a query. Each registration seed
+    % supplies its own query before we rank the resulting endpoints.
+    candidates=[origin-C*prior,q];
+    labels=[5;indices];
     for j=1:size(candidates,2)
-        proposal=native(candidates(:,j));
+        query=candidates(:,j);
+        if j>1
+            seed=native(query);
+            if ~seed.available,continue;end
+            query=endpoint(observerInternal.profilePointOffsets(seed,mobility));
+        end
+        if isequal(query,origin),continue;end
+        proposal=native(query);
         if ~proposal.available,continue;end
         proposal=observerInternal.profilePointOffsets(proposal,mobility);
-        last=native(endpoint(proposal));
-        delta=last.linearizationPose-first.linearizationPose;
-        price=.5*norm(work*delta)^2;
-        if last.score-price>best-cost && all(residual(last.linearizationPose)<=limit)
+        pose=endpoint(proposal);
+        if ~(residual(pose)<=limit),continue;end
+        price=.5*norm(motionWork*(pose-first.linearizationPose))^2;
+        last=native(pose);
+        if last.score-price>best-cost
             best=last.score;cost=price;
             packet=proposal;
             selected=labels(j);
@@ -60,8 +59,9 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,p
 
     function r=residual(pose)
         d=pose-poseTarget;
-        r=[norm(d(1:2)),abs(atan2(sin(d(3)),cos(d(3))))];
-        r=r(available);
+        d(3)=atan2(sin(d(3)),cos(d(3)));
+        d(~checked)=0;
+        r=norm(poseWork*d);
     end
 
     function pose=endpoint(m)
@@ -69,4 +69,21 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,p
         force=(eye(3)+F*mobility)\(F*(m.linearizationPose-origin)-m.gradient);
         pose=origin+mobility*force;
     end
+end
+
+function compliance=localCompliance(F,mobility,checked)
+% Minimize the local map penalty over pose components already checked
+% against GNSS. Keep the onboard work in every measured motion direction.
+    I=eye(3);
+    % Complete each unchecked axis by its least-cost displacement in F.
+    unchecked=I(:,~checked);
+    R=unchecked-I(:,checked)*(pinv(F(checked,checked))*F(checked,~checked));
+    remaining=unchecked*(R.'*F*R)*unchecked.';
+    compliance=mobility/(I+remaining*mobility);
+end
+
+function work=workFactor(compliance,D)
+% Half the squared norm gives the least work for a prescribed projection.
+    projected=D*compliance*D.';
+    work=chol((projected+projected.')/2,'lower')\D;
 end
