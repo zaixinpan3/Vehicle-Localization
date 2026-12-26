@@ -155,8 +155,7 @@ function estimate=integrate(data,cfg,lateral,L,window)
                 D=[cos(x(7)) sin(x(7)) 0;-sin(x(7)) cos(x(7)) 0;0 0 1];
                 D=D([velocityRows(k,:),rateValid(k)],:);
                 [measurement,anchor,trace]=observerInternal.annealQuery( ...
-                    measurement,native,heat,anchor,poseJacobian*T*response,poseJacobian*T, ...
-                    observation(1:3),[G.valid(k),angularValid(k)],D);
+                    measurement,native,heat,anchor,poseJacobian*T*response,poseJacobian*T,rows(1:3),D);
                 mapPose=measurement.linearizationPose;
                 overlapDiagnostics.annealing{k}=trace;
             end

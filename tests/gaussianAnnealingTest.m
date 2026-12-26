@@ -109,18 +109,22 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest 
             tc.verifyEqual(d.gradient(2,:).',effective.gradient,AbsTol=1e-10);
             tc.verifyEqual(r.diagnostics.poseGram(:,:,2),effective.gram,AbsTol=1e-10);
         end
-        function eitherPoseChannelCanRejectAWrongPeak(tc,poseChannel)
+        function strongerEndpointCanMoveAwayFromAPoseObservation(tc,poseChannel)
             [map,scan,peak]=scene();
             target=peak+[3;-2;.45];
             free=runPair(map,scan,target);
-            held=runPair(map,scan,target,target,repmat(poseChannel,2,1));
-            local=held.diagnostics.lidarOverlap.annealing{2};
+            r=runPair(map,scan,target,target,repmat(poseChannel,2,1));
+            w=r.diagnostics.lidarOverlap.annealing{2};
             tc.verifyTrue(free.diagnostics.lidarOverlap.annealing{2}.accepted);
             tc.verifyLessThan(norm(free.pose(2,1:2).'-peak(1:2)),.1);
             tc.verifyLessThan(abs(free.pose(2,3)-peak(3)),deg2rad(.5));
-            tc.verifyFalse(local.accepted);
-            tc.verifyEqual(held.pose(2,:).',local.initialEndpoint,AbsTol=1e-10);
-            tc.verifyEqual(local.refinedEndpointScore,local.initialEndpointScore,AbsTol=1e-12);
+            tc.verifyEqual([r.diagnostics.gnssPositionValid(2),r.diagnostics.independentHeadingValid(2)],poseChannel);
+            tc.verifyTrue(w.accepted);
+            tc.verifyGreaterThan(w.refinedEndpointScore-w.motionWork,w.initialEndpointScore);
+            observed=poseChannel([1 1 2]);
+            before=w.initialEndpoint-target;
+            after=r.pose(2,:).'-target;
+            tc.verifyGreaterThan(norm(after(observed)),norm(before(observed)));
         end
         function strongerMatchCanImproveBothPoseResiduals(tc)
             [map,scan,truth]=scene();
@@ -133,38 +137,36 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest 
             tc.verifyLessThan(norm(after(1:2)),norm(before(1:2)));
             tc.verifyLessThan(abs(after(3)),abs(before(3)));
         end
-        function poseCompatibilityUsesOnboardMobility(tc)
-            % The position fix favors the initial pose, the heading favors
-            % the aligned scan. Only the angular mobility changes.
+        function endpointScoreUsesOnboardMobility(tc)
             [map,scan,truth]=scene();
             q=truth+[.5;0;1.1];
-            target=[q(1:2);truth(3)];
             [p,native,heat]=localizationSupport.evaluateOverlapGradient(map,scan,q);
             choose=@(M)observerInternal.annealQuery(p,native,heat,zeros(3,1), ...
-                M,eye(3),target,[true true],zeros(0,3));
+                M,eye(3),true(1,3),zeros(0,3));
             M=diag([1 1 .5]);
             [m,~,chosen]=choose(M);
-            [~,~,held]=choose(diag([1 1 8]));
+            [~,~,faster]=choose(diag([1 1 8]));
             tc.verifyTrue(chosen.accepted);
-            tc.verifyFalse(held.accepted);
+            tc.verifyTrue(faster.accepted);
             pose=q+M*((eye(3)+m.gram*M)\(m.gram*(m.linearizationPose-q)-m.gradient));
-            a=chosen.initialEndpoint-target;
-            b=pose-target;
-            tc.verifyGreaterThan(norm(b(1:2)),norm(a(1:2)));
-            tc.verifyLessThan(b.'*(M\b),a.'*(M\a));
+            tc.verifyEqual(chosen.refinedEndpointScore,native(pose).score,AbsTol=1e-12);
+            tc.verifyGreaterThan(faster.refinedEndpointScore,faster.initialEndpointScore);
+            tc.verifyEqual([chosen.motionWork,faster.motionWork],[0 0]);
         end
-        function poseConstraintsFollowTheCurrentPacket(tc)
+        function endpointRankingFollowsPoseAvailability(tc)
             [map,scan,peak]=scene();
             target=peak+[3;-2;.45];
             valid=[true;true;false;true];
             r=runPair(map,scan,target,target,[valid valid]);
             w=r.diagnostics.lidarOverlap.annealing;
-            tc.verifyFalse(w{2}.accepted);
-            tc.verifyTrue(w{3}.accepted);
-            tc.verifyLessThan(norm(r.pose(3,1:2).'-peak(1:2)),.1);
-            tc.verifyLessThan(abs(r.pose(3,3)-peak(3)),deg2rad(.5));
-            tc.verifyFalse(w{4}.accepted);
-            tc.verifyEqual(r.pose(4,:).',w{4}.initialEndpoint,AbsTol=1e-10);
+            tc.verifyEqual(r.diagnostics.gnssPositionValid,valid);
+            tc.verifyEqual(r.diagnostics.independentHeadingValid,valid);
+            tc.verifyTrue(w{2}.accepted);
+            endpoints=[w{2:4}];
+            tc.verifyGreaterThanOrEqual([endpoints.refinedEndpointScore]-[endpoints.motionWork], ...
+                [endpoints.initialEndpointScore]);
+            [~,native]=localizationSupport.evaluateOverlapGradient(map,scan,target);
+            tc.verifyEqual(w{4}.refinedEndpointScore,native(r.pose(4,:).').score,AbsTol=1e-10);
         end
         function noArtificialCorrectionAtIdealAlignment(tc)
             [map,scan,truth]=scene();
@@ -173,8 +175,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest 
             tc.verifyEmpty(r.diagnostics.lidarOverlap.annealing{1});
         end
         function endpointChargesOnlyMeasuredMotionDirections(tc)
-            % The weak local peak is at 3 m. The 6 m peak scores highest
-            % but moves away from the position fix at 0 m.
+            % The peaks at 0 m and 6 m flank the weak local peak at 3 m.
             point=struct('mean',[0 0],'covariance',.01*eye(2),'semanticName',"pole", ...
                 'mixtureWeight',1,'numComponents',1,'repeatability',1);
             scan=struct('components',point,'frameCalibration',lidarFrameCalibrationConfig());
@@ -189,13 +190,13 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest 
             heat.axisPoses=[6;0;0];
             tc.verifyGreaterThan(native(heat.axisPoses).score,native(heat.seed).score);
             M=[.4 .03 0;.03 .2 0;0 0 .13];
-            joint=@(D,available)observerInternal.annealQuery(p,native,heat,zeros(3,1), ...
-                M,eye(3),zeros(3,1),available,D);
-            [~,~,held]=joint(eye(3),[true false]);
+            joint=@(D,poseRows)observerInternal.annealQuery(p,native,heat,zeros(3,1), ...
+                M,eye(3),poseRows,D);
+            [~,~,held]=joint(eye(3),[true true false]);
             D=[.4 sqrt(.84) 0];
-            [~,~,blind]=joint(D,[false false]);
-            [~,~,headingOnly]=joint(D,[false true]);
-            [selected,~,free]=joint(D,[true false]);
+            [~,~,blind]=joint(D,false(1,3));
+            [~,~,headingOnly]=joint(D,[false false true]);
+            [selected,~,free]=joint(D,[true true false]);
             endpoint=q+M*((eye(3)+selected.gram*M)\ ...
                 (selected.gram*(selected.linearizationPose-q)-selected.gradient));
             d=D*(endpoint-free.initialEndpoint);
@@ -203,7 +204,7 @@ classdef (SharedTestFixtures={freshObserverGainsFixture}) gaussianAnnealingTest 
             tc.verifyFalse(blind.accepted);
             tc.verifyFalse(headingOnly.accepted);
             tc.verifyTrue(free.accepted);
-            tc.verifyEqual(free.seedIndex,2);
+            tc.verifyEqual(free.seedIndex,3);
             tc.verifyGreaterThan(free.motionWork,0);
             tc.verifyEqual(free.motionWork,.5*d^2/(D*M*D.'),AbsTol=1e-10);
             tc.verifyGreaterThan(free.refinedEndpointScore-free.motionWork,free.initialEndpointScore);

@@ -1,4 +1,4 @@
-function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,poseTarget,available,D)
+function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,poseRows,D)
 % Evaluate candidate endpoints through the same implicit observer step.
     origin=packet.linearizationPose;
     [q,indices]=unique([origin,heat.seed].','rows','stable');
@@ -18,12 +18,8 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,p
     q(3,:)=origin(3)+atan2(sin(angle),cos(angle));
 
     packet=observerInternal.profilePointOffsets(packet,mobility);
-    checked=logical(available([1 1 2]));
-    I=eye(3);
-    poseWork=workFactor(mobility,I(checked,:));
-    motionWork=workFactor(localCompliance(packet.gram,mobility,checked),D);
+    motionWork=motionWorkFactor(packet.gram,mobility,poseRows,D);
     first=native(endpoint(packet));
-    limit=residual(first.linearizationPose);
     best=first.score;cost=0;selected=0;
     % The propagated pose is already a query. Each registration seed
     % supplies its own query before we rank the resulting endpoints.
@@ -41,7 +37,6 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,p
         if ~proposal.available,continue;end
         proposal=observerInternal.profilePointOffsets(proposal,mobility);
         pose=endpoint(proposal);
-        if ~(residual(pose)<=limit),continue;end
         price=.5*norm(motionWork*(pose-first.linearizationPose))^2;
         last=native(pose);
         if last.score-price>best-cost
@@ -57,13 +52,6 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,p
         'refinedEndpointScore',best,'motionWork',cost,'accepted',selected~=0, ...
         'seedIndex',selected,'initialEndpoint',first.linearizationPose,'query',packet.linearizationPose);
 
-    function r=residual(pose)
-        d=pose-poseTarget;
-        d(3)=atan2(sin(d(3)),cos(d(3)));
-        d(~checked)=0;
-        r=norm(poseWork*d);
-    end
-
     function pose=endpoint(m)
         F=m.gram;
         force=(eye(3)+F*mobility)\(F*(m.linearizationPose-origin)-m.gradient);
@@ -71,19 +59,14 @@ function [packet,anchor,trace]=annealQuery(packet,native,heat,prior,mobility,C,p
     end
 end
 
-function compliance=localCompliance(F,mobility,checked)
-% Minimize the local map penalty over pose components already checked
-% against GNSS. Keep the onboard work in every measured motion direction.
+function work=motionWorkFactor(F,mobility,poseRows,D)
+% Minimize the map quadratic over the observed pose coordinates.
     I=eye(3);
-    % Complete each unchecked axis by its least-cost displacement in F.
-    unchecked=I(:,~checked);
-    R=unchecked-I(:,checked)*(pinv(F(checked,checked))*F(checked,~checked));
-    remaining=unchecked*(R.'*F*R)*unchecked.';
+    free=I(:,~poseRows);
+    R=free-I(:,poseRows)*(pinv(F(poseRows,poseRows))*F(poseRows,~poseRows));
+    remaining=free*(R.'*F*R)*free.';
     compliance=mobility/(I+remaining*mobility);
-end
-
-function work=workFactor(compliance,D)
-% Half the squared norm gives the least work for a prescribed projection.
+    % Half the squared norm gives the minimum work along the measured axes.
     projected=D*compliance*D.';
     work=chol((projected+projected.')/2,'lower')\D;
 end

@@ -37,13 +37,10 @@ function estimate=runFullLocalizationObserver(data,cfg,options)
 % the local ascent and precision after eliminating point offsets along
 % supported curb and facade normals. The class diagnostics use this same model.
 % Each scan uses a single coarse-to-fine Gaussian continuation. All scales
-% share one prediction and one crop. The native score ranks the endpoints.
+% share one prediction and one crop. Rank each implicit endpoint by its
+% native score minus the minimum work along the measured motion axes.
 % InformationWindow > 0 (s) reports transported pose information and actual
 % motion coverage on trailing windows. This diagnostic does not change the observer.
-% Rank every supported proposal at its implicit endpoint. The joint GNSS
-% residual in the onboard metric may not grow relative to the local endpoint.
-% The switch cost retains onboard work along measured motion axes and
-% the local map penalty on pose coordinates left unchecked by GNSS.
 % diagnostics.lidarOverlap.annealing records scales, initialEndpoint,
 % native endpoint scores, motionWork and the selected query.
 % seedIndex 0 retains the onboard query. Indices 1 and 2 indicate the
